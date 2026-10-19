@@ -18,6 +18,8 @@ COMMON = $(CPPFLAGS) $(CFLAGS) $(WERROR_FLAGS) $(INCLUDES)
 LIB = $(BUILD)/libopenkv.a
 LIB_OBJS = $(BUILD)/format.o
 
+TEST_BIN = $(BUILD)/test_openkv
+
 all: $(LIB)
 
 $(BUILD):
@@ -29,12 +31,18 @@ $(BUILD)/format.o: src/format.c src/openkv_internal.h openkv.h | $(BUILD)
 $(LIB): $(LIB_OBJS)
 	$(AR) rcs $@ $^
 
+$(TEST_BIN): tests/test_openkv.c src/format.c src/openkv_internal.h openkv.h | $(BUILD)
+	$(CC) $(COMMON) $(LDFLAGS) -o $@ tests/test_openkv.c src/format.c $(LDLIBS)
+
+test: $(TEST_BIN)
+	./$(TEST_BIN)
+
 werror:
 	$(MAKE) clean
-	$(MAKE) WERROR=1 all
+	$(MAKE) WERROR=1 all test
 	$(MAKE) clean
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all werror clean
+.PHONY: all test werror clean
