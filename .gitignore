@@ -1,0 +1,7 @@
+/build/
+/deps/
+/.fuzz-corpus/
+/prefix/
+/okv-prefix/
+*.o
+*.a
