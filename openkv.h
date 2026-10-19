@@ -1,0 +1,110 @@
+#ifndef OPENKV_H
+#define OPENKV_H
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Maximum key length in bytes, excluding the terminating NUL byte. */
+#define OKV_MAX_KEY_LENGTH (1024u * 1024u)
+
+typedef enum {
+    OKV_OK = 0,
+    OKV_NOT_FOUND = 1,
+    OKV_INVALID_ARGUMENT = -1,
+    OKV_OUT_OF_MEMORY = -2,
+    OKV_IO_ERROR = -3,
+    OKV_CORRUPT = -4,
+    OKV_CAPACITY_OVERFLOW = -5
+} okv_status;
+
+/* Returns a stable string for a known status, or "unknown status". */
+const char *okv_status_string(okv_status status);
+
+typedef enum { OKV_TAIL_STRICT = 0, OKV_TAIL_REPAIR = 1 } okv_tail_policy;
+
+typedef enum { OKV_SYNC_MANUAL = 0, OKV_SYNC_EACH_WRITE = 1 } okv_sync_policy;
+
+typedef struct {
+    int create_if_missing;       /* 0 = fail if missing, 1 = create */
+    okv_tail_policy tail_policy; /* strict default */
+    okv_sync_policy sync_policy; /* manual default */
+} okv_options;
+
+/*
+ * Opaque persistent string-to-int store. A store owns its file handle, its
+ * in-memory map, and its copied path. A store is not thread-safe; callers must
+ * provide external synchronization when sharing it between threads.
+ */
+typedef struct openkv openkv;
+
+/*
+ * Opens a store at path. path must be a nonempty NUL-terminated path. options
+ * may be NULL for defaults: create_if_missing = 0, OKV_TAIL_STRICT, and
+ * OKV_SYNC_MANUAL. out_store must be non-NULL and is set to NULL on error.
+ * Returns OKV_NOT_FOUND when the file is missing and creation is disabled.
+ * Existing files are validated and replayed. A missing file is created with a
+ * synced header when create_if_missing is 1.
+ */
+okv_status okv_open(const char *path, const okv_options *options,
+                    openkv **out_store);
+
+/*
+ * Closes the store and frees all memory it owns. Passing NULL is allowed.
+ * Closing does not implicitly sync; call okv_sync first when needed.
+ */
+void okv_close(openkv *store);
+
+/*
+ * Inserts or updates a key and appends a PUT record. Keys are NUL-terminated
+ * strings; the empty key is valid. Returns OKV_CAPACITY_OVERFLOW when the key
+ * is longer than OKV_MAX_KEY_LENGTH. A failed write is rolled back by
+ * truncating the log and restoring the map when possible.
+ */
+okv_status okv_put(openkv *store, const char *key, int value);
+
+/*
+ * Looks up key and writes *out_value when found. Returns OKV_NOT_FOUND and
+ * leaves *out_value unchanged when absent.
+ */
+okv_status okv_get(const openkv *store, const char *key, int *out_value);
+
+/*
+ * Removes an existing key and appends a REMOVE record. Returns OKV_NOT_FOUND
+ * without appending a record when the key is absent.
+ */
+okv_status okv_remove(openkv *store, const char *key);
+
+/*
+ * Flushes the file with the platform durability operation. Calling this on a
+ * clean store is allowed. Returns OKV_IO_ERROR if the platform sync fails.
+ */
+okv_status okv_sync(openkv *store);
+
+/*
+ * Atomically compacts the log to a header plus PUT records for all live
+ * entries. On failure before replacement, the original file and map remain
+ * intact and the temporary file is removed when possible.
+ */
+okv_status okv_compact(openkv *store);
+
+/* Returns the live entry count, or 0 when store is NULL. */
+size_t okv_size(const openkv *store);
+
+/*
+ * Visits every live entry in unspecified order. Keys are borrowed for the
+ * duration of the callback and must not be retained. The store must not be
+ * modified or freed during traversal. context may be NULL.
+ */
+typedef void (*okv_visit_fn)(const char *key, int value, void *context);
+
+/* Returns OKV_INVALID_ARGUMENT when store or visit is NULL. */
+okv_status okv_foreach(const openkv *store, okv_visit_fn visit, void *context);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
