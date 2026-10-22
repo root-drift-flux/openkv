@@ -16,7 +16,11 @@ BUILD = build
 INCLUDES = -I. -Isrc
 COMMON = $(CPPFLAGS) $(CFLAGS) $(WERROR_FLAGS) $(INCLUDES)
 LIB = $(BUILD)/libopenkv.a
-LIB_OBJS = $(BUILD)/format.o
+PLATFORM_SRC = src/platform_posix.c
+ifeq ($(OS),Windows_NT)
+PLATFORM_SRC = src/platform_win32.c
+endif
+LIB_OBJS = $(BUILD)/format.o $(BUILD)/platform.o
 
 TEST_BIN = $(BUILD)/test_openkv
 
@@ -26,6 +30,9 @@ $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/format.o: src/format.c src/openkv_internal.h openkv.h | $(BUILD)
+	$(CC) $(COMMON) -c -o $@ $<
+
+$(BUILD)/platform.o: $(PLATFORM_SRC) src/openkv_internal.h openkv.h | $(BUILD)
 	$(CC) $(COMMON) -c -o $@ $<
 
 $(LIB): $(LIB_OBJS)
