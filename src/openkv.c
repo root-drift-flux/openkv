@@ -133,11 +133,30 @@ static okv_status copy_path(const char *path, char **out_path)
     return OKV_OK;
 }
 
+/* Returns the key length, or OKV_CAPACITY_OVERFLOW when it is too long. */
+static okv_status key_length_checked(const char *key, uint32_t *out_length)
+{
+    size_t length = 0;
+    while (key[length] != '\0') {
+        if (length == (size_t)OKV_MAX_KEY_LENGTH) {
+            return OKV_CAPACITY_OVERFLOW;
+        }
+        length++;
+    }
+    *out_length = (uint32_t)length;
+    return OKV_OK;
+}
+
 static okv_status file_write(openkv *store, uint64_t offset,
                              const unsigned char *buffer, size_t length)
 {
     return store->io->write_all_at(store->io->context, &store->file, offset,
                                    buffer, length);
+}
+
+static okv_status file_truncate(openkv *store, uint64_t length)
+{
+    return store->io->truncate(store->io->context, &store->file, length);
 }
 
 static okv_status file_sync(openkv *store)
@@ -170,6 +189,34 @@ static okv_status read_exact(openkv *store, uint64_t offset,
         got += more;
     }
     *complete = got == length;
+    return OKV_OK;
+}
+
+/* Encodes one record into a newly allocated buffer owned by the caller. */
+static okv_status build_record(const char *key, uint32_t key_len, uint8_t type,
+                               int32_t value, unsigned char **out_record,
+                               size_t *out_size)
+{
+    size_t size = 0;
+    size_t encoded = 0;
+    unsigned char *record;
+    okv_status status = okv_record_total_size(key_len, &size);
+
+    if (status != OKV_OK) {
+        return status;
+    }
+    record = OKV_MALLOC(size);
+    if (record == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    status =
+        okv_encode_record(record, size, type, key, key_len, value, &encoded);
+    if (status != OKV_OK || encoded != size) {
+        OKV_FREE(record);
+        return status != OKV_OK ? status : OKV_IO_ERROR;
+    }
+    *out_record = record;
+    *out_size = size;
     return OKV_OK;
 }
 
@@ -428,6 +475,141 @@ okv_status okv_get(const openkv *store, const char *key, int *out_value)
         return OKV_INVALID_ARGUMENT;
     }
     return map_status(hm_get(store->map, key, out_value));
+}
+
+/* Syncs after a complete append when the store is configured for it. */
+static okv_status sync_after_write(openkv *store)
+{
+    if (store->options.sync_policy == OKV_SYNC_EACH_WRITE &&
+        file_sync(store) != OKV_OK) {
+        return OKV_IO_ERROR;
+    }
+    return OKV_OK;
+}
+
+okv_status okv_put(openkv *store, const char *key, int value)
+{
+    uint32_t key_len = 0;
+    unsigned char *record = NULL;
+    size_t record_size = 0;
+    int existed = 0;
+    int old_value = 0;
+    hm_status hs;
+    uint64_t prior_size;
+    okv_status status;
+
+    if (store == NULL || key == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    status = key_length_checked(key, &key_len);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (store->poisoned) {
+        return OKV_IO_ERROR;
+    }
+    status = build_record(key, key_len, OKV_RECORD_TYPE_PUT, value, &record,
+                          &record_size);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (store->file_size > UINT64_MAX - (uint64_t)record_size) {
+        OKV_FREE(record);
+        return OKV_CAPACITY_OVERFLOW;
+    }
+
+    hs = hm_get(store->map, key, &old_value);
+    if (hs == HM_OK) {
+        existed = 1;
+    } else if (hs != HM_NOT_FOUND) {
+        OKV_FREE(record);
+        return map_status(hs);
+    }
+
+    /* The map is updated first; hm_put only allocates for a new key. */
+    hs = hm_put(store->map, key, value);
+    if (hs != HM_OK) {
+        OKV_FREE(record);
+        return map_status(hs);
+    }
+
+    prior_size = store->file_size;
+    if (file_write(store, prior_size, record, record_size) != OKV_OK) {
+        okv_status truncate_status = file_truncate(store, prior_size);
+        int restored;
+
+        if (existed) {
+            restored = hm_put(store->map, key, old_value) == HM_OK;
+        } else {
+            restored = hm_remove(store->map, key) == HM_OK;
+        }
+        if (truncate_status != OKV_OK || !restored) {
+            store->poisoned = 1;
+        }
+        OKV_FREE(record);
+        return OKV_IO_ERROR;
+    }
+    OKV_FREE(record);
+    store->file_size = prior_size + (uint64_t)record_size;
+    return sync_after_write(store);
+}
+
+okv_status okv_remove(openkv *store, const char *key)
+{
+    uint32_t key_len = 0;
+    unsigned char *record = NULL;
+    size_t record_size = 0;
+    int old_value = 0;
+    hm_status hs;
+    uint64_t prior_size;
+    okv_status status;
+
+    if (store == NULL || key == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    status = key_length_checked(key, &key_len);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (store->poisoned) {
+        return OKV_IO_ERROR;
+    }
+
+    hs = hm_get(store->map, key, &old_value);
+    if (hs == HM_NOT_FOUND) {
+        return OKV_NOT_FOUND;
+    }
+    if (hs != HM_OK) {
+        return map_status(hs);
+    }
+
+    status = build_record(key, key_len, OKV_RECORD_TYPE_REMOVE, 0, &record,
+                          &record_size);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (store->file_size > UINT64_MAX - (uint64_t)record_size) {
+        OKV_FREE(record);
+        return OKV_CAPACITY_OVERFLOW;
+    }
+
+    prior_size = store->file_size;
+    if (file_write(store, prior_size, record, record_size) != OKV_OK) {
+        if (file_truncate(store, prior_size) != OKV_OK) {
+            store->poisoned = 1;
+        }
+        OKV_FREE(record);
+        return OKV_IO_ERROR;
+    }
+    OKV_FREE(record);
+    store->file_size = prior_size + (uint64_t)record_size;
+
+    hs = hm_remove(store->map, key);
+    if (hs != HM_OK) {
+        store->poisoned = 1;
+        return OKV_IO_ERROR;
+    }
+    return sync_after_write(store);
 }
 
 okv_status okv_sync(openkv *store)
