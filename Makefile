@@ -4,6 +4,7 @@ CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -g
 CPPFLAGS ?=
 LDFLAGS ?=
 LDLIBS ?=
+OPENHASH_DIR ?= ../openhash
 WERROR ?= 0
 
 ifeq ($(WERROR),1)
@@ -12,24 +13,29 @@ else
 WERROR_FLAGS =
 endif
 
-BUILD = build
-INCLUDES = -I. -Isrc
-COMMON = $(CPPFLAGS) $(CFLAGS) $(WERROR_FLAGS) $(INCLUDES)
-LIB = $(BUILD)/libopenkv.a
-PLATFORM_SRC = src/platform_posix.c
 ifeq ($(OS),Windows_NT)
 PLATFORM_SRC = src/platform_win32.c
+else
+PLATFORM_SRC = src/platform_posix.c
 endif
-LIB_OBJS = $(BUILD)/format.o $(BUILD)/platform.o
 
+BUILD = build
+INCLUDES = -I. -Isrc -I$(OPENHASH_DIR)
+COMMON = $(CPPFLAGS) $(CFLAGS) $(WERROR_FLAGS) $(INCLUDES)
+HASH_SRC = $(OPENHASH_DIR)/hashmap.c
+HASH_OBJ = $(BUILD)/hashmap.o
+MOCK_OBJ = $(BUILD)/mock_io.o
+LIB = $(BUILD)/libopenkv.a
+LIB_OBJS = $(BUILD)/openkv.o $(BUILD)/format.o $(BUILD)/platform.o
 TEST_BIN = $(BUILD)/test_openkv
 
-MOCK_OBJ = $(BUILD)/mock_io.o
-
-all: $(LIB) $(MOCK_OBJ)
+all: $(LIB) $(HASH_OBJ) $(MOCK_OBJ)
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+$(BUILD)/openkv.o: src/openkv.c src/openkv_internal.h openkv.h $(OPENHASH_DIR)/hashmap.h | $(BUILD)
+	$(CC) $(COMMON) -c -o $@ $<
 
 $(BUILD)/format.o: src/format.c src/openkv_internal.h openkv.h | $(BUILD)
 	$(CC) $(COMMON) -c -o $@ $<
@@ -39,6 +45,9 @@ $(BUILD)/platform.o: $(PLATFORM_SRC) src/openkv_internal.h openkv.h | $(BUILD)
 
 $(MOCK_OBJ): src/mock_io.c src/mock_io.h src/openkv_internal.h openkv.h | $(BUILD)
 	$(CC) $(COMMON) -c -o $@ $<
+
+$(HASH_OBJ): $(HASH_SRC) $(OPENHASH_DIR)/hashmap.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WERROR_FLAGS) -I$(OPENHASH_DIR) -c -o $@ $<
 
 $(LIB): $(LIB_OBJS)
 	$(AR) rcs $@ $^

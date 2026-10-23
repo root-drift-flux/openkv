@@ -1,0 +1,455 @@
+#include <limits.h>
+
+#include <stdint.h>
+
+#include <stdlib.h>
+
+#include <string.h>
+
+#include "hashmap.h"
+
+#include "openkv.h"
+
+#include "openkv_internal.h"
+
+#if CHAR_BIT != 8
+#error "openkv requires 8-bit bytes"
+#endif
+
+#if !defined(UINT64_MAX)
+#error "openkv requires an exact 64-bit unsigned integer type"
+#endif
+
+#if INT_MAX != 2147483647
+#error "openkv requires 32-bit int values"
+#endif
+
+#ifdef OPENKV_TESTING
+static int okv_test_failure_armed;
+static size_t okv_test_successes_left;
+
+void okv_test_fail_allocation_after(size_t successful_allocations)
+{
+    okv_test_failure_armed = 1;
+    okv_test_successes_left = successful_allocations;
+}
+
+void okv_test_allow_all_allocations(void)
+{
+    okv_test_failure_armed = 0;
+    okv_test_successes_left = 0;
+}
+
+static int okv_test_should_fail(void)
+{
+    if (!okv_test_failure_armed) {
+        return 0;
+    }
+    if (okv_test_successes_left == 0) {
+        okv_test_failure_armed = 0;
+        return 1;
+    }
+    okv_test_successes_left--;
+    return 0;
+}
+
+static void *okv_test_malloc(size_t size)
+{
+    return okv_test_should_fail() ? NULL : malloc(size);
+}
+
+#define OKV_MALLOC(size) okv_test_malloc(size)
+#define OKV_FREE(ptr) free(ptr)
+#else
+#define OKV_MALLOC(size) malloc(size)
+#define OKV_FREE(ptr) free(ptr)
+#endif
+
+struct openkv {
+    hashmap *map;
+    okv_options options;
+    char *path;
+    okv_file file;
+    int file_open;
+    const okv_io_ops *io;
+    uint64_t file_size;
+    int poisoned;
+};
+
+const char *okv_status_string(okv_status status)
+{
+    switch (status) {
+    case OKV_OK:
+        return "ok";
+    case OKV_NOT_FOUND:
+        return "not found";
+    case OKV_INVALID_ARGUMENT:
+        return "invalid argument";
+    case OKV_OUT_OF_MEMORY:
+        return "out of memory";
+    case OKV_IO_ERROR:
+        return "I/O error";
+    case OKV_CORRUPT:
+        return "corrupt";
+    case OKV_CAPACITY_OVERFLOW:
+        return "capacity overflow";
+    default:
+        return "unknown status";
+    }
+}
+
+static okv_status map_status(hm_status status)
+{
+    switch (status) {
+    case HM_OK:
+        return OKV_OK;
+    case HM_NOT_FOUND:
+        return OKV_NOT_FOUND;
+    case HM_INVALID_ARGUMENT:
+        return OKV_INVALID_ARGUMENT;
+    case HM_OUT_OF_MEMORY:
+        return OKV_OUT_OF_MEMORY;
+    case HM_CAPACITY_OVERFLOW:
+        return OKV_CAPACITY_OVERFLOW;
+    default:
+        return OKV_IO_ERROR;
+    }
+}
+
+static okv_status copy_path(const char *path, char **out_path)
+{
+    size_t length = strlen(path);
+    char *copy;
+
+    if (length == SIZE_MAX) {
+        return OKV_CAPACITY_OVERFLOW;
+    }
+    copy = OKV_MALLOC(length + 1);
+    if (copy == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    memcpy(copy, path, length + 1);
+    *out_path = copy;
+    return OKV_OK;
+}
+
+static okv_status file_write(openkv *store, uint64_t offset,
+                             const unsigned char *buffer, size_t length)
+{
+    return store->io->write_all_at(store->io->context, &store->file, offset,
+                                   buffer, length);
+}
+
+static okv_status file_sync(openkv *store)
+{
+    return store->io->sync(store->io->context, &store->file);
+}
+
+/*
+ * Reads exactly length bytes unless the file ends first. complete is set to 1
+ * only when every byte was read. Short reads from the adapter are retried.
+ */
+static okv_status read_exact(openkv *store, uint64_t offset,
+                             unsigned char *buffer, size_t length,
+                             int *complete)
+{
+    size_t got = 0;
+
+    *complete = 0;
+    while (got < length) {
+        size_t more = 0;
+        okv_status status = store->io->read_at(
+            store->io->context, &store->file, offset + (uint64_t)got,
+            buffer + got, length - got, &more);
+        if (status != OKV_OK || more > length - got) {
+            return OKV_IO_ERROR;
+        }
+        if (more == 0) {
+            break;
+        }
+        got += more;
+    }
+    *complete = got == length;
+    return OKV_OK;
+}
+
+/*
+ * Replays records from the file into the map. Strict policy fails on the first
+ * invalid record. Repair policy truncates the file at the first invalid record.
+ */
+static okv_status replay(openkv *store, uint64_t file_size)
+{
+    uint64_t offset = OKV_HEADER_SIZE;
+    int invalid_tail = 0;
+
+    while (offset < file_size) {
+        unsigned char prefix[OKV_RECORD_PREFIX_SIZE];
+        okv_record_info info;
+        size_t total = 0;
+        size_t key_len;
+        size_t body_len;
+        unsigned char *body;
+        int complete = 0;
+        okv_status status;
+        uint32_t crc;
+        uint32_t stored_crc;
+        hm_status hs;
+
+        if (file_size - offset < (uint64_t)OKV_RECORD_PREFIX_SIZE) {
+            invalid_tail = 1;
+            break;
+        }
+        status = read_exact(store, offset, prefix, sizeof(prefix), &complete);
+        if (status != OKV_OK) {
+            return status;
+        }
+        if (!complete || okv_decode_record_prefix(prefix, &info) != OKV_OK) {
+            invalid_tail = 1;
+            break;
+        }
+        if (okv_record_total_size(info.key_len, &total) != OKV_OK ||
+            (uint64_t)total > file_size - offset) {
+            invalid_tail = 1;
+            break;
+        }
+
+        key_len = (size_t)info.key_len;
+        body_len = key_len + OKV_RECORD_CRC_SIZE;
+        body = OKV_MALLOC(body_len + 1);
+        if (body == NULL) {
+            return OKV_OUT_OF_MEMORY;
+        }
+        status = read_exact(store, offset + OKV_RECORD_PREFIX_SIZE, body,
+                            body_len, &complete);
+        if (status != OKV_OK) {
+            OKV_FREE(body);
+            return status;
+        }
+        if (!complete) {
+            OKV_FREE(body);
+            invalid_tail = 1;
+            break;
+        }
+
+        crc = okv_crc32_init();
+        crc = okv_crc32_update(crc, prefix, sizeof(prefix));
+        crc = okv_crc32_update(crc, body, key_len);
+        crc = okv_crc32_final(crc);
+        stored_crc = okv_decode_u32le(body + key_len);
+        if (crc != stored_crc || memchr(body, '\0', key_len) != NULL) {
+            OKV_FREE(body);
+            invalid_tail = 1;
+            break;
+        }
+
+        body[key_len] = '\0';
+        if (info.type == OKV_RECORD_TYPE_PUT) {
+            hs = hm_put(store->map, (const char *)body, info.value);
+        } else {
+            /* A REMOVE for an absent key is a valid no-op during replay. */
+            hs = hm_remove(store->map, (const char *)body);
+            if (hs == HM_NOT_FOUND) {
+                hs = HM_OK;
+            }
+        }
+        OKV_FREE(body);
+        if (hs != HM_OK) {
+            return map_status(hs);
+        }
+
+        offset += (uint64_t)total;
+    }
+
+    if (invalid_tail) {
+        return OKV_CORRUPT;
+    }
+    store->file_size = file_size;
+    return OKV_OK;
+}
+
+static okv_status open_store(const char *path, const okv_options *options,
+                             openkv **out_store, const okv_io_ops *io)
+{
+    okv_options parsed;
+    openkv *store = NULL;
+    okv_status status = OKV_OK;
+    okv_open_mode mode;
+    int created = 0;
+
+    if (out_store == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    *out_store = NULL;
+    if (path == NULL || path[0] == '\0' || io == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+
+    if (options == NULL) {
+        parsed.create_if_missing = 0;
+        parsed.tail_policy = OKV_TAIL_STRICT;
+        parsed.sync_policy = OKV_SYNC_MANUAL;
+    } else {
+        if (options->create_if_missing != 0 &&
+            options->create_if_missing != 1) {
+            return OKV_INVALID_ARGUMENT;
+        }
+        if (options->tail_policy != OKV_TAIL_STRICT &&
+            options->tail_policy != OKV_TAIL_REPAIR) {
+            return OKV_INVALID_ARGUMENT;
+        }
+        if (options->sync_policy != OKV_SYNC_MANUAL &&
+            options->sync_policy != OKV_SYNC_EACH_WRITE) {
+            return OKV_INVALID_ARGUMENT;
+        }
+        parsed = *options;
+    }
+    mode = parsed.create_if_missing ? OKV_OPEN_OR_CREATE : OKV_OPEN_EXISTING;
+
+    /* Allocate everything before touching the file so OOM leaves no file. */
+    store = OKV_MALLOC(sizeof(*store));
+    if (store == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    store->map = NULL;
+    store->options = parsed;
+    store->path = NULL;
+    store->file.native = -1;
+    store->file_open = 0;
+    store->io = io;
+    store->file_size = 0;
+    store->poisoned = 0;
+
+    status = copy_path(path, &store->path);
+    if (status != OKV_OK) {
+        goto fail;
+    }
+    store->map = hm_create();
+    if (store->map == NULL) {
+        status = OKV_OUT_OF_MEMORY;
+        goto fail;
+    }
+
+    status = io->open(io->context, path, mode, &store->file, &created);
+    if (status != OKV_OK) {
+        if (status != OKV_NOT_FOUND) {
+            status = OKV_IO_ERROR;
+        }
+        goto fail;
+    }
+    store->file_open = 1;
+
+    if (created) {
+        unsigned char header[OKV_HEADER_SIZE];
+        okv_encode_header(header);
+        if (file_write(store, 0, header, sizeof(header)) != OKV_OK ||
+            file_sync(store) != OKV_OK ||
+            io->sync_parent(io->context, path) != OKV_OK) {
+            status = OKV_IO_ERROR;
+            goto fail_created;
+        }
+        store->file_size = OKV_HEADER_SIZE;
+    } else {
+        uint64_t size = 0;
+        unsigned char header[OKV_HEADER_SIZE];
+        int complete = 0;
+
+        if (io->size(io->context, &store->file, &size) != OKV_OK) {
+            status = OKV_IO_ERROR;
+            goto fail;
+        }
+        if (size < (uint64_t)OKV_HEADER_SIZE) {
+            status = OKV_CORRUPT;
+            goto fail;
+        }
+        status = read_exact(store, 0, header, sizeof(header), &complete);
+        if (status != OKV_OK) {
+            goto fail;
+        }
+        if (!complete || !okv_header_is_valid(header)) {
+            status = OKV_CORRUPT;
+            goto fail;
+        }
+        status = replay(store, size);
+        if (status != OKV_OK) {
+            goto fail;
+        }
+    }
+
+    *out_store = store;
+    return OKV_OK;
+
+fail_created:
+    (void)io->close(io->context, &store->file);
+    store->file_open = 0;
+    (void)io->remove(io->context, path);
+
+fail:
+    if (store->file_open) {
+        (void)io->close(io->context, &store->file);
+        store->file_open = 0;
+    }
+    hm_free(store->map);
+    OKV_FREE(store->path);
+    OKV_FREE(store);
+    return status;
+}
+
+okv_status okv_open(const char *path, const okv_options *options,
+                    openkv **out_store)
+{
+    return open_store(path, options, out_store, okv_platform_io_ops());
+}
+
+#ifdef OPENKV_TESTING
+okv_status okv_open_with_ops(const char *path, const okv_options *options,
+                             openkv **out_store, const okv_io_ops *io)
+{
+    return open_store(path, options, out_store, io);
+}
+#endif
+
+void okv_close(openkv *store)
+{
+    if (store == NULL) {
+        return;
+    }
+    if (store->file_open) {
+        (void)store->io->close(store->io->context, &store->file);
+        store->file_open = 0;
+    }
+    hm_free(store->map);
+    OKV_FREE(store->path);
+    OKV_FREE(store);
+}
+
+okv_status okv_get(const openkv *store, const char *key, int *out_value)
+{
+    if (store == NULL || key == NULL || out_value == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    return map_status(hm_get(store->map, key, out_value));
+}
+
+okv_status okv_sync(openkv *store)
+{
+    if (store == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (store->poisoned) {
+        return OKV_IO_ERROR;
+    }
+    return file_sync(store) == OKV_OK ? OKV_OK : OKV_IO_ERROR;
+}
+
+size_t okv_size(const openkv *store)
+{
+    return store == NULL ? 0 : hm_size(store->map);
+}
+
+okv_status okv_foreach(const openkv *store, okv_visit_fn visit, void *context)
+{
+    if (store == NULL || visit == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    return map_status(hm_foreach(store->map, visit, context));
+}
