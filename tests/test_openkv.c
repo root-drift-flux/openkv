@@ -22,9 +22,15 @@
 
 #include <string.h>
 
+#include "hashmap_internal.h"
+
+#include "mock_io.h"
+
 #include "openkv.h"
 
 #include "openkv_internal.h"
+
+#define MP "/kv/test.kv"
 
 static int checks_run;
 
@@ -55,10 +61,87 @@ static uint32_t reference_crc32(const unsigned char *data, size_t length)
     return crc ^ UINT32_C(0xFFFFFFFF);
 }
 
+/* Key table: indices 0..5 map to these strings. */
+static const char *const KEYS[6] = {
+    "alpha", "beta", "", "gamma", "delta", "kk"
+};
+
+#define KEY_COUNT 6
+
+typedef struct {
+    int present[KEY_COUNT];
+    int value[KEY_COUNT];
+} model;
+
+static size_t model_count(const model *m)
+{
+    size_t count = 0;
+    for (int i = 0; i < KEY_COUNT; i++) {
+        count += m->present[i] ? 1u : 0u;
+    }
+    return count;
+}
+
+typedef struct {
+    size_t count;
+    long long sum;
+} visit_totals;
+
+static void visit_totals_fn(const char *key, int value, void *context)
+{
+    visit_totals *totals = context;
+    CHECK(key != NULL);
+    totals->count++;
+    totals->sum += value;
+}
+
+static void verify_store(const openkv *s, const model *m)
+{
+    visit_totals totals = { 0, 0 };
+    long long expected_sum = 0;
+
+    CHECK(okv_size(s) == model_count(m));
+    for (int i = 0; i < KEY_COUNT; i++) {
+        int value = 424242;
+        okv_status st = okv_get(s, KEYS[i], &value);
+        if (m->present[i]) {
+            CHECK(st == OKV_OK);
+            CHECK(value == m->value[i]);
+            expected_sum += m->value[i];
+        } else {
+            CHECK(st == OKV_NOT_FOUND);
+            CHECK(value == 424242);
+        }
+    }
+    CHECK(okv_foreach(s, visit_totals_fn, &totals) == OKV_OK);
+    CHECK(totals.count == model_count(m));
+    CHECK(totals.sum == expected_sum);
+}
+
 typedef struct {
     unsigned char *data;
     size_t size;
 } bytes;
+
+static bytes snapshot(const okv_mock_io *io, const char *path)
+{
+    bytes b = { NULL, 0 };
+    const unsigned char *data = NULL;
+    size_t size = 0;
+    CHECK(okv_mock_get_file(io, path, &data, &size));
+    b.size = size;
+    b.data = malloc(size > 0 ? size : 1);
+    CHECK(b.data != NULL);
+    if (size > 0) {
+        memcpy(b.data, data, size);
+    }
+    return b;
+}
+
+static void free_bytes(bytes b)
+{
+    free(b.data);
+}
 
 /* ------------------------------------------------------------------ */
 /* Format and CRC                                                      */
@@ -157,12 +240,100 @@ static void test_record_prefix_decode(void)
     CHECK(okv_decode_record_prefix(prefix, &info) == OKV_CORRUPT);
 }
 
+/* ------------------------------------------------------------------ */
+/* Open and create                                                     */
+/* ------------------------------------------------------------------ */
+
+/* Out-of-range enum values are the point of these negative checks. */
+/* NOLINTBEGIN(clang-analyzer-optin.core.EnumCastOutOfRange) */
+static okv_tail_policy invalid_tail_policy(void)
+{
+    return (okv_tail_policy)7;
+}
+
+static okv_sync_policy invalid_sync_policy(void)
+{
+    return (okv_sync_policy)9;
+}
+
+static okv_status invalid_status(void)
+{
+    return (okv_status)99;
+}
+
+/* NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange) */
+
+static void test_open_and_create(void)
+{
+    okv_mock_io io;
+    openkv *s = NULL;
+    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    okv_options no_create = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    okv_options bad = { 2, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    okv_options bad_tail = { 0, invalid_tail_policy(), OKV_SYNC_MANUAL };
+    okv_options bad_sync = { 0, OKV_TAIL_STRICT, invalid_sync_policy() };
+    const okv_io_ops *ops;
+
+    okv_mock_init(&io);
+    ops = okv_mock_ops(&io);
+
+    /* Argument validation. */
+    CHECK(okv_open_with_ops(NULL, &create_opts, &s, ops) ==
+          OKV_INVALID_ARGUMENT);
+    CHECK(okv_open_with_ops("", &create_opts, &s, ops) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_open_with_ops(MP, &create_opts, NULL, ops) ==
+          OKV_INVALID_ARGUMENT);
+    CHECK(okv_open_with_ops(MP, &bad, &s, ops) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_open_with_ops(MP, &bad_tail, &s, ops) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_open_with_ops(MP, &bad_sync, &s, ops) == OKV_INVALID_ARGUMENT);
+    CHECK(s == NULL);
+
+    /* Missing file without creation is NOT_FOUND and creates nothing. */
+    CHECK(okv_open_with_ops(MP, &no_create, &s, ops) == OKV_NOT_FOUND);
+    CHECK(s == NULL);
+    CHECK(okv_mock_file_count(&io) == 0);
+
+    /* Creating writes the exact 13-byte header and nothing else. */
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, ops) == OKV_OK);
+    {
+        static const unsigned char header[13] = { 'O', 'P', 'E', 'N', 'K',
+                                                  'V', '0', '1', 1,   0,
+                                                  0,   0,   0 };
+        bytes b = snapshot(&io, MP);
+        CHECK(b.size == 13);
+        CHECK(memcmp(b.data, header, 13) == 0);
+        free_bytes(b);
+    }
+    okv_close(s);
+    CHECK(okv_mock_open_count(&io, MP) == 0);
+
+    /* Opening the existing file replays it; no_create also succeeds now. */
+    CHECK(okv_open_with_ops(MP, &no_create, &s, ops) == OKV_OK);
+    {
+        model empty;
+        memset(&empty, 0, sizeof(empty));
+        verify_store(s, &empty);
+    }
+    okv_close(s);
+
+    /* NULL close and NULL store queries are safe. */
+    okv_close(NULL);
+    CHECK(okv_size(NULL) == 0);
+    CHECK(okv_sync(NULL) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_foreach(NULL, visit_totals_fn, NULL) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_status_string(OKV_OK) != NULL);
+    CHECK(strcmp(okv_status_string(invalid_status()), "unknown status") == 0);
+    CHECK(strcmp(okv_status_string(OKV_CORRUPT), "corrupt") == 0);
+    okv_mock_destroy(&io);
+}
+
 int main(void)
 {
     test_crc_vectors();
     test_header_bytes();
     test_record_encoding();
     test_record_prefix_decode();
+    test_open_and_create();
 
     printf("internal tests passed (%d checks)\n", checks_run);
     return 0;

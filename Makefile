@@ -52,8 +52,9 @@ $(HASH_OBJ): $(HASH_SRC) $(OPENHASH_DIR)/hashmap.h | $(BUILD)
 $(LIB): $(LIB_OBJS)
 	$(AR) rcs $@ $^
 
-$(TEST_BIN): tests/test_openkv.c src/format.c src/openkv_internal.h openkv.h | $(BUILD)
-	$(CC) $(COMMON) $(LDFLAGS) -o $@ tests/test_openkv.c src/format.c $(LDLIBS)
+$(TEST_BIN): tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC) src/openkv_internal.h src/mock_io.h openkv.h | $(BUILD)
+	$(CC) $(COMMON) -DOPENKV_TESTING -DOPENHASH_TESTING $(LDFLAGS) -o $@ \
+		tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC) $(LDLIBS)
 
 test: $(TEST_BIN)
 	./$(TEST_BIN)
