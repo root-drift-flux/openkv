@@ -24,7 +24,9 @@ LIB_OBJS = $(BUILD)/format.o $(BUILD)/platform.o
 
 TEST_BIN = $(BUILD)/test_openkv
 
-all: $(LIB)
+MOCK_OBJ = $(BUILD)/mock_io.o
+
+all: $(LIB) $(MOCK_OBJ)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -33,6 +35,9 @@ $(BUILD)/format.o: src/format.c src/openkv_internal.h openkv.h | $(BUILD)
 	$(CC) $(COMMON) -c -o $@ $<
 
 $(BUILD)/platform.o: $(PLATFORM_SRC) src/openkv_internal.h openkv.h | $(BUILD)
+	$(CC) $(COMMON) -c -o $@ $<
+
+$(MOCK_OBJ): src/mock_io.c src/mock_io.h src/openkv_internal.h openkv.h | $(BUILD)
 	$(CC) $(COMMON) -c -o $@ $<
 
 $(LIB): $(LIB_OBJS)
