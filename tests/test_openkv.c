@@ -405,6 +405,252 @@ static int emit_golden(const char *path)
 }
 
 /* ------------------------------------------------------------------ */
+/* Truncation, bit flips, and crafted invalid records                  */
+/* ------------------------------------------------------------------ */
+
+/* Index of the largest boundary <= length, or -1 if none. */
+static int prefix_records_for_length(const size_t *boundaries, size_t length)
+{
+    int best = -1;
+    for (size_t k = 0; k <= GOLDEN_COUNT; k++) {
+        if (boundaries[k] <= length) {
+            best = (int)k;
+        }
+    }
+    return best;
+}
+
+static void open_expect(okv_mock_io *io, const char *path, okv_tail_policy tail,
+                        okv_status expected, openkv **out)
+{
+    okv_options options = { 0, tail, OKV_SYNC_MANUAL };
+    okv_status st = okv_open_with_ops(path, &options, out, okv_mock_ops(io));
+    CHECK(st == expected);
+    if (expected != OKV_OK) {
+        CHECK(*out == NULL);
+    } else {
+        CHECK(*out != NULL);
+    }
+    CHECK(okv_mock_open_count(io, path) == (expected == OKV_OK ? 1u : 0u));
+}
+
+static void test_truncation_every_offset(void)
+{
+    bytes golden = build_golden();
+    size_t boundaries[GOLDEN_COUNT + 1];
+    golden_boundaries(boundaries);
+
+    for (size_t length = 0; length <= golden.size; length++) {
+        okv_mock_io io;
+        openkv *s = NULL;
+        model m;
+        int k = prefix_records_for_length(boundaries, length);
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, golden.data, length));
+
+        /* Strict: only a record boundary is a valid file. */
+        if (length < OKV_HEADER_SIZE || k < 0 || boundaries[k] != length) {
+            open_expect(&io, MP, OKV_TAIL_STRICT, OKV_CORRUPT, &s);
+        } else {
+            open_expect(&io, MP, OKV_TAIL_STRICT, OKV_OK, &s);
+            golden_model((size_t)k, &m);
+            verify_store(s, &m);
+            okv_close(s);
+            CHECK(okv_mock_open_count(&io, MP) == 0);
+        }
+
+        /* Repair: keep the valid prefix and truncate to its boundary. */
+        if (length < OKV_HEADER_SIZE) {
+            open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_CORRUPT, &s);
+        } else {
+            const unsigned char *data = NULL;
+            size_t size = 0;
+            open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_OK, &s);
+            golden_model((size_t)k, &m);
+            verify_store(s, &m);
+            okv_close(s);
+            CHECK(okv_mock_get_file(&io, MP, &data, &size));
+            CHECK(size == boundaries[k]);
+        }
+        okv_mock_destroy(&io);
+    }
+    free_bytes(golden);
+}
+
+static void test_every_single_bit_flip(void)
+{
+    bytes golden = build_golden();
+    size_t boundaries[GOLDEN_COUNT + 1];
+    golden_boundaries(boundaries);
+
+    for (size_t pos = 0; pos < golden.size; pos++) {
+        for (int bit = 0; bit < 8; bit++) {
+            okv_mock_io io;
+            openkv *s = NULL;
+            model m;
+            unsigned char *damaged = malloc(golden.size);
+            size_t record = 0;
+            int in_header = pos < OKV_HEADER_SIZE;
+
+            CHECK(damaged != NULL);
+            memcpy(damaged, golden.data, golden.size);
+            damaged[pos] ^= (unsigned char)(1u << bit);
+
+            okv_mock_init(&io);
+            CHECK(okv_mock_set_file(&io, MP, damaged, golden.size));
+            /* Every flip is corrupt under strict policy. */
+            open_expect(&io, MP, OKV_TAIL_STRICT, OKV_CORRUPT, &s);
+
+            if (in_header) {
+                open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_CORRUPT, &s);
+            } else {
+                while (boundaries[record + 1] <= pos) {
+                    record++;
+                }
+                open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_OK, &s);
+                golden_model(record, &m);
+                verify_store(s, &m);
+                okv_close(s);
+                {
+                    const unsigned char *data = NULL;
+                    size_t size = 0;
+                    CHECK(okv_mock_get_file(&io, MP, &data, &size));
+                    CHECK(size == boundaries[record]);
+                }
+            }
+            okv_mock_destroy(&io);
+            free(damaged);
+        }
+    }
+    free_bytes(golden);
+}
+
+/* Builds a record with an independent CRC, without validating the fields. */
+static size_t raw_record(unsigned char *out, uint8_t type, const char *key,
+                         size_t key_len, uint32_t value)
+{
+    out[0] = type;
+    okv_encode_u32le(out + 1, (uint32_t)key_len);
+    okv_encode_u32le(out + 5, value);
+    if (key_len > 0) {
+        memcpy(out + 9, key, key_len);
+    }
+    okv_encode_u32le(out + 9 + key_len, reference_crc32(out, 9 + key_len));
+    return 9 + key_len + 4;
+}
+
+static void test_crafted_invalid_records(void)
+{
+    unsigned char log[256];
+    size_t prefix_len;
+    size_t rec_len;
+    model m;
+
+    /* Header plus one valid PUT "alpha"=1 (18 bytes). */
+    okv_encode_header(log);
+    rec_len = raw_record(log + 13, OKV_RECORD_TYPE_PUT, "alpha", 5, 1);
+    prefix_len = 13 + rec_len;
+    CHECK(rec_len == 18);
+
+    struct {
+        const char *name;
+        size_t length;
+        unsigned char bytes[64];
+    } cases[6];
+    memset(cases, 0, sizeof(cases));
+
+    /* 0: unknown type 0x03 with a valid CRC. */
+    cases[0].length = raw_record(cases[0].bytes, 0x03, "beta", 4, 2);
+    /* 1: REMOVE with a nonzero value. */
+    cases[1].length = raw_record(cases[1].bytes, 0x02, "beta", 4, 9);
+    /* 2: key_len one past the maximum, with only the prefix present. */
+    cases[2].bytes[0] = 0x01;
+    okv_encode_u32le(cases[2].bytes + 1, (uint32_t)OKV_MAX_KEY_LENGTH + 1u);
+    cases[2].length = 9;
+    /* 3: key_len 0xFFFFFFFF. */
+    cases[3].bytes[0] = 0x01;
+    okv_encode_u32le(cases[3].bytes + 1, UINT32_C(0xFFFFFFFF));
+    cases[3].length = 9;
+    /* 4: embedded NUL in the key with a valid CRC. */
+    cases[4].length = raw_record(cases[4].bytes, 0x01, "a\0b", 3, 4);
+    /* 5: CRC does not match the record body. */
+    cases[5].length = raw_record(cases[5].bytes, 0x01, "beta", 4, 6);
+    cases[5].bytes[cases[5].length - 1] ^= 0x80;
+
+    for (size_t c = 0; c < 6; c++) {
+        okv_mock_io io;
+        openkv *s = NULL;
+        unsigned char *file = malloc(prefix_len + cases[c].length);
+
+        CHECK(file != NULL);
+        memcpy(file, log, prefix_len);
+        memcpy(file + prefix_len, cases[c].bytes, cases[c].length);
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, file, prefix_len + cases[c].length));
+
+        open_expect(&io, MP, OKV_TAIL_STRICT, OKV_CORRUPT, &s);
+        open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_OK, &s);
+        memset(&m, 0, sizeof(m));
+        m.present[0] = 1;
+        m.value[0] = 1;
+        verify_store(s, &m);
+        okv_close(s);
+        {
+            const unsigned char *data = NULL;
+            size_t size = 0;
+            CHECK(okv_mock_get_file(&io, MP, &data, &size));
+            CHECK(size == prefix_len);
+        }
+        okv_mock_destroy(&io);
+        free(file);
+    }
+
+    /* A REMOVE of an absent key is a valid no-op during replay. */
+    {
+        okv_mock_io io;
+        openkv *s = NULL;
+        unsigned char file[128];
+        size_t length = 13;
+        okv_encode_header(file);
+        length += raw_record(file + length, OKV_RECORD_TYPE_PUT, "alpha", 5, 1);
+        length += raw_record(file + length, OKV_RECORD_TYPE_REMOVE, "zz", 2, 0);
+        length += raw_record(file + length, OKV_RECORD_TYPE_PUT, "alpha", 5, 2);
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, file, length));
+        open_expect(&io, MP, OKV_TAIL_STRICT, OKV_OK, &s);
+        memset(&m, 0, sizeof(m));
+        m.present[0] = 1;
+        m.value[0] = 2;
+        verify_store(s, &m);
+        okv_close(s);
+        okv_mock_destroy(&io);
+    }
+
+    /* Header variants are corrupt under both policies. */
+    {
+        unsigned char header_variants[4][13];
+        for (int v = 0; v < 4; v++) {
+            okv_mock_io io;
+            openkv *s = NULL;
+            okv_encode_header(header_variants[v]);
+            if (v == 0) {
+                header_variants[v][7] = '2';
+            } else if (v == 1) {
+                header_variants[v][8] = 2;
+            } else if (v == 2) {
+                header_variants[v][12] = 1;
+            }
+            okv_mock_init(&io);
+            CHECK(okv_mock_set_file(&io, MP, header_variants[v],
+                                    v == 3 ? 12 : 13));
+            open_expect(&io, MP, OKV_TAIL_STRICT, OKV_CORRUPT, &s);
+            open_expect(&io, MP, OKV_TAIL_REPAIR, OKV_CORRUPT, &s);
+            okv_mock_destroy(&io);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* Open and create                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -508,6 +754,9 @@ int main(int argc, char **argv)
     test_record_encoding();
     test_record_prefix_decode();
     test_golden_fixture(argv[1]);
+    test_truncation_every_offset();
+    test_every_single_bit_flip();
+    test_crafted_invalid_records();
     test_open_and_create();
 
     printf("internal tests passed (%d checks)\n", checks_run);
