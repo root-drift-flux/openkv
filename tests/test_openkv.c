@@ -143,6 +143,19 @@ static void free_bytes(bytes b)
     free(b.data);
 }
 
+static openkv *open_mock(okv_mock_io *io, const char *path, int create,
+                         okv_tail_policy tail, okv_sync_policy sync)
+{
+    okv_options options;
+    openkv *s = NULL;
+    options.create_if_missing = create;
+    options.tail_policy = tail;
+    options.sync_policy = sync;
+    CHECK(okv_open_with_ops(path, &options, &s, okv_mock_ops(io)) == OKV_OK);
+    CHECK(s != NULL);
+    return s;
+}
+
 /* ------------------------------------------------------------------ */
 /* Format and CRC                                                      */
 /* ------------------------------------------------------------------ */
@@ -241,6 +254,157 @@ static void test_record_prefix_decode(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Golden log: generated from the store API and compared with a fixture */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    int is_remove;
+    int key;
+    int value;
+} golden_op;
+
+static const golden_op GOLDEN[] = {
+    { 0, 0, 1 },       { 0, 1, -2 }, { 0, 2, 7 },       { 0, 0, 3 },
+    { 0, 3, INT_MAX }, { 1, 1, 0 },  { 0, 4, INT_MIN },
+};
+
+#define GOLDEN_COUNT (sizeof(GOLDEN) / sizeof(GOLDEN[0]))
+
+static void golden_model(size_t applied, model *m)
+{
+    memset(m, 0, sizeof(*m));
+    for (size_t i = 0; i < applied; i++) {
+        if (GOLDEN[i].is_remove) {
+            m->present[GOLDEN[i].key] = 0;
+        } else {
+            m->present[GOLDEN[i].key] = 1;
+            m->value[GOLDEN[i].key] = GOLDEN[i].value;
+        }
+    }
+}
+
+/* Record boundaries: boundary[k] is the file offset after k records. */
+static void golden_boundaries(size_t out[GOLDEN_COUNT + 1])
+{
+    out[0] = OKV_HEADER_SIZE;
+    for (size_t i = 0; i < GOLDEN_COUNT; i++) {
+        out[i + 1] = out[i] + OKV_RECORD_PREFIX_SIZE +
+                     strlen(KEYS[GOLDEN[i].key]) + OKV_RECORD_CRC_SIZE;
+    }
+}
+
+static bytes build_golden(void)
+{
+    okv_mock_io io;
+    okv_mock_init(&io);
+    openkv *s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    for (size_t i = 0; i < GOLDEN_COUNT; i++) {
+        okv_status st = GOLDEN[i].is_remove
+                            ? okv_remove(s, KEYS[GOLDEN[i].key])
+                            : okv_put(s, KEYS[GOLDEN[i].key], GOLDEN[i].value);
+        CHECK(st == OKV_OK);
+    }
+    CHECK(okv_sync(s) == OKV_OK);
+    okv_close(s);
+    bytes b = snapshot(&io, MP);
+    okv_mock_destroy(&io);
+    return b;
+}
+
+static unsigned char *read_file(const char *path, size_t *out_size)
+{
+    FILE *f = fopen(path, "rb");
+    unsigned char *buf;
+    long length;
+
+    if (f == NULL) {
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    length = ftell(f);
+    if (length < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    buf = malloc(length > 0 ? (size_t)length : 1);
+    if (buf == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    if (length > 0 && fread(buf, 1, (size_t)length, f) != (size_t)length) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *out_size = (size_t)length;
+    return buf;
+}
+
+static void test_golden_fixture(const char *fixture_path)
+{
+    bytes generated = build_golden();
+    size_t expected_size = OKV_HEADER_SIZE;
+    static const unsigned char first_record_prefix[9] = { 0x01, 0x05, 0x00,
+                                                          0x00, 0x00, 0x01,
+                                                          0x00, 0x00, 0x00 };
+    size_t boundaries[GOLDEN_COUNT + 1];
+
+    golden_boundaries(boundaries);
+    expected_size = boundaries[GOLDEN_COUNT];
+    CHECK(generated.size == expected_size);
+    CHECK(memcmp(generated.data + OKV_HEADER_SIZE, first_record_prefix, 9) ==
+          0);
+    CHECK(memcmp(generated.data + OKV_HEADER_SIZE + 9, "alpha", 5) == 0);
+    CHECK(okv_decode_u32le(generated.data + OKV_HEADER_SIZE + 14) ==
+          reference_crc32(generated.data + OKV_HEADER_SIZE, 14));
+
+    if (fixture_path != NULL) {
+        size_t fixture_size = 0;
+        unsigned char *fixture = read_file(fixture_path, &fixture_size);
+        CHECK(fixture != NULL);
+        CHECK(fixture_size == generated.size);
+        CHECK(fixture_size == 0 ||
+              memcmp(fixture, generated.data, fixture_size) == 0);
+        free(fixture);
+
+        /* Replay the committed fixture and compare with the model. */
+        okv_mock_io io;
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, generated.data, generated.size));
+        model final;
+        golden_model(GOLDEN_COUNT, &final);
+        openkv *s = NULL;
+        okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+        CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) == OKV_OK);
+        verify_store(s, &final);
+        okv_close(s);
+        okv_mock_destroy(&io);
+    }
+    free_bytes(generated);
+}
+
+/* Writes the golden log to path. Used to regenerate tests/fixtures/golden.kv.
+ */
+static int emit_golden(const char *path)
+{
+    bytes generated = build_golden();
+    FILE *f = fopen(path, "wb");
+    int ok;
+    if (f == NULL) {
+        free_bytes(generated);
+        return 1;
+    }
+    ok = fwrite(generated.data, 1, generated.size, f) == generated.size;
+    ok = fclose(f) == 0 && ok;
+    free_bytes(generated);
+    return ok ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* Open and create                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -329,12 +493,21 @@ static void test_open_and_create(void)
     okv_mock_destroy(&io);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
+        return emit_golden(argv[2]);
+    }
+    if (argc != 2) {
+        fprintf(stderr, "usage: %s golden_fixture_path\n", argv[0]);
+        return 1;
+    }
+
     test_crc_vectors();
     test_header_bytes();
     test_record_encoding();
     test_record_prefix_decode();
+    test_golden_fixture(argv[1]);
     test_open_and_create();
 
     printf("internal tests passed (%d checks)\n", checks_run);

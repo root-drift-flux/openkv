@@ -57,7 +57,7 @@ $(TEST_BIN): tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATF
 		tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC) $(LDLIBS)
 
 test: $(TEST_BIN)
-	./$(TEST_BIN)
+	./$(TEST_BIN) tests/fixtures/golden.kv
 
 werror:
 	$(MAKE) clean
