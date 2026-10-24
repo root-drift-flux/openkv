@@ -227,6 +227,7 @@ static okv_status build_record(const char *key, uint32_t key_len, uint8_t type,
 static okv_status replay(openkv *store, uint64_t file_size)
 {
     uint64_t offset = OKV_HEADER_SIZE;
+    uint64_t valid_end = OKV_HEADER_SIZE;
     int invalid_tail = 0;
 
     while (offset < file_size) {
@@ -305,10 +306,19 @@ static okv_status replay(openkv *store, uint64_t file_size)
         }
 
         offset += (uint64_t)total;
+        valid_end = offset;
     }
 
     if (invalid_tail) {
-        return OKV_CORRUPT;
+        if (store->options.tail_policy != OKV_TAIL_REPAIR) {
+            return OKV_CORRUPT;
+        }
+        if (file_truncate(store, valid_end) != OKV_OK ||
+            file_sync(store) != OKV_OK) {
+            return OKV_IO_ERROR;
+        }
+        store->file_size = valid_end;
+        return OKV_OK;
     }
     store->file_size = file_size;
     return OKV_OK;
