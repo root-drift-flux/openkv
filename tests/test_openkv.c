@@ -740,6 +740,64 @@ static void test_open_and_create(void)
     okv_mock_destroy(&io);
 }
 
+/* ------------------------------------------------------------------ */
+/* Compaction                                                          */
+/* ------------------------------------------------------------------ */
+
+static void build_compact_store(okv_mock_io *io, openkv **out, model *m)
+{
+    openkv *s = open_mock(io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+    CHECK(okv_put(s, "beta", 2) == OKV_OK);
+    CHECK(okv_put(s, "gamma", 3) == OKV_OK);
+    CHECK(okv_remove(s, "beta") == OKV_OK);
+    CHECK(okv_put(s, "alpha", 10) == OKV_OK);
+    memset(m, 0, sizeof(*m));
+    m->present[0] = 1;
+    m->value[0] = 10;
+    m->present[3] = 1;
+    m->value[3] = 3;
+    *out = s;
+}
+
+static void test_compact_basic(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes b;
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    CHECK(okv_compact(s) == OKV_OK);
+    verify_store(s, &m);
+    /* Header plus two PUT records (18 + 18 bytes); no REMOVE records. */
+    b = snapshot(&io, MP);
+    CHECK(b.size == 13u + 18u + 18u);
+    free_bytes(b);
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    CHECK(okv_put(s, "kk", 4) == OKV_OK);
+    okv_close(s);
+
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    m.present[5] = 1;
+    m.value[5] = 4;
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+
+    /* A store with no live entries compacts to a header-only file. */
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "x", 1) == OKV_OK);
+    CHECK(okv_remove(s, "x") == OKV_OK);
+    CHECK(okv_compact(s) == OKV_OK);
+    b = snapshot(&io, MP);
+    CHECK(b.size == 13);
+    free_bytes(b);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
@@ -759,6 +817,7 @@ int main(int argc, char **argv)
     test_every_single_bit_flip();
     test_crafted_invalid_records();
     test_open_and_create();
+    test_compact_basic();
 
     printf("internal tests passed (%d checks)\n", checks_run);
     return 0;
