@@ -138,6 +138,16 @@ static bytes snapshot(const okv_mock_io *io, const char *path)
     return b;
 }
 
+static void expect_same_bytes(const okv_mock_io *io, const char *path,
+                              bytes expected)
+{
+    const unsigned char *data = NULL;
+    size_t size = 0;
+    CHECK(okv_mock_get_file(io, path, &data, &size));
+    CHECK(size == expected.size);
+    CHECK(size == 0 || memcmp(data, expected.data, size) == 0);
+}
+
 static void free_bytes(bytes b)
 {
     free(b.data);
@@ -741,6 +751,301 @@ static void test_open_and_create(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fault injection on open                                             */
+/* ------------------------------------------------------------------ */
+
+static void test_open_faults(void)
+{
+    okv_mock_io io;
+    openkv *s = NULL;
+    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+    okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+
+    /* Open itself fails: IO_ERROR and no store. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_OPEN, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(s == NULL && okv_mock_file_count(&io) == 0);
+    okv_mock_destroy(&io);
+
+    /* Header write fails during create: the new file is removed. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(s == NULL && !okv_mock_file_exists(&io, MP));
+    okv_mock_destroy(&io);
+
+    /* Partial header write: same cleanup. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 4, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(!okv_mock_file_exists(&io, MP));
+    okv_mock_destroy(&io);
+
+    /* Header sync fails during create: the new file is removed. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(!okv_mock_file_exists(&io, MP));
+    okv_mock_destroy(&io);
+
+    /* Parent directory sync fails during create: the new file is removed. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC_PARENT, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(!okv_mock_file_exists(&io, MP) && okv_mock_open_count(&io, MP) == 0);
+    okv_mock_destroy(&io);
+
+    /* Replay read fails: IO_ERROR, the file is closed, nothing is returned. */
+    {
+        bytes golden = build_golden();
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
+        okv_mock_fail_on(&io, OKV_MOCK_OP_READ, 2, 0, 1);
+        CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) ==
+              OKV_IO_ERROR);
+        CHECK(s == NULL && okv_mock_open_count(&io, MP) == 0);
+        okv_mock_destroy(&io);
+        free_bytes(golden);
+    }
+
+    /* Size query fails. */
+    {
+        bytes golden = build_golden();
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
+        okv_mock_fail_on(&io, OKV_MOCK_OP_SIZE, 1, 0, 1);
+        CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) ==
+              OKV_IO_ERROR);
+        CHECK(okv_mock_open_count(&io, MP) == 0);
+        okv_mock_destroy(&io);
+        free_bytes(golden);
+    }
+
+    /* Repair truncate fails: IO_ERROR, file is not reported as repaired. */
+    {
+        unsigned char torn[40];
+        size_t length = 0;
+        okv_encode_header(torn);
+        length = 13;
+        length += raw_record(torn + length, 0x01, "alpha", 5, 1);
+        memset(torn + length, 0xAB, 5);
+        length += 5;
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, torn, length));
+        okv_mock_fail_on(&io, OKV_MOCK_OP_TRUNCATE, 1, 0, 1);
+        CHECK(okv_open_with_ops(MP, &repair, &s, okv_mock_ops(&io)) ==
+              OKV_IO_ERROR);
+        CHECK(s == NULL && okv_mock_open_count(&io, MP) == 0);
+        okv_mock_destroy(&io);
+    }
+
+    /* Repair sync after truncate fails. */
+    {
+        unsigned char torn[40];
+        size_t length = 13;
+        okv_encode_header(torn);
+        length += raw_record(torn + length, 0x01, "alpha", 5, 1);
+        memset(torn + length, 0xAB, 5);
+        length += 5;
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, torn, length));
+        okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+        CHECK(okv_open_with_ops(MP, &repair, &s, okv_mock_ops(&io)) ==
+              OKV_IO_ERROR);
+        CHECK(s == NULL && okv_mock_open_count(&io, MP) == 0);
+        okv_mock_destroy(&io);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Put and remove faults                                               */
+/* ------------------------------------------------------------------ */
+
+static void reset_hooks(void)
+{
+    okv_test_allow_all_allocations();
+    hm_test_allow_all_allocations();
+}
+
+static void test_put_remove_faults(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes before;
+    bytes after;
+    int value;
+
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+    CHECK(okv_put(s, "beta", 2) == OKV_OK);
+    memset(&m, 0, sizeof(m));
+    m.present[0] = m.present[1] = 1;
+    m.value[0] = 1;
+    m.value[1] = 2;
+
+    /* OOM on the record buffer leaves map and file unchanged. */
+    before = snapshot(&io, MP);
+    okv_test_fail_allocation_after(0);
+    CHECK(okv_put(s, "gamma", 3) == OKV_OUT_OF_MEMORY);
+    reset_hooks();
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* OOM inside openhash on a new key's key copy: nothing is inserted. */
+    before = snapshot(&io, MP);
+    hm_test_fail_allocation_after(0);
+    CHECK(okv_put(s, "gamma", 3) == OKV_OUT_OF_MEMORY);
+    reset_hooks();
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* Write fails after a partial write; truncate rolls the file back. */
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 5, 1);
+    CHECK(okv_put(s, "gamma", 3) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_WRITE));
+    okv_mock_clear_failures(&io);
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+    CHECK(okv_put(s, "gamma", 3) == OKV_OK);
+    m.present[3] = 1;
+    m.value[3] = 3;
+    verify_store(s, &m);
+
+    /* Failed update of an existing key restores the old value. */
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 0, 1);
+    CHECK(okv_put(s, "alpha", 100) == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* Failed remove leaves the key and the file unchanged. */
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 3, 1);
+    CHECK(okv_remove(s, "beta") == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* OOM on remove's record buffer leaves everything unchanged. */
+    before = snapshot(&io, MP);
+    okv_test_fail_allocation_after(0);
+    CHECK(okv_remove(s, "beta") == OKV_OUT_OF_MEMORY);
+    reset_hooks();
+    verify_store(s, &m);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* Removing a missing key appends nothing. */
+    before = snapshot(&io, MP);
+    CHECK(okv_remove(s, "kk") == OKV_NOT_FOUND);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+
+    /* Key length limits. */
+    {
+        char *long_key = malloc((size_t)OKV_MAX_KEY_LENGTH + 2u);
+        CHECK(long_key != NULL);
+        memset(long_key, 'q', (size_t)OKV_MAX_KEY_LENGTH + 1u);
+        long_key[(size_t)OKV_MAX_KEY_LENGTH + 1u] = '\0';
+        before = snapshot(&io, MP);
+        CHECK(okv_put(s, long_key, 1) == OKV_CAPACITY_OVERFLOW);
+        expect_same_bytes(&io, MP, before);
+        free_bytes(before);
+        long_key[(size_t)OKV_MAX_KEY_LENGTH] = '\0';
+        CHECK(okv_put(s, long_key, 77) == OKV_OK);
+        CHECK(okv_get(s, long_key, &value) == OKV_OK && value == 77);
+        CHECK(okv_remove(s, long_key) == OKV_OK);
+        free(long_key);
+    }
+
+    /* A failed truncate after a failed write poisons the store. */
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 5, 1);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_TRUNCATE, 1, 0, 1);
+    CHECK(okv_put(s, "kk", 9) == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    CHECK(okv_put(s, "kk", 9) == OKV_IO_ERROR);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    /* Reads still work on a poisoned store. */
+    CHECK(okv_get(s, "alpha", &value) == OKV_OK && value == 1);
+    CHECK(okv_size(s) == model_count(&m));
+    okv_close(s);
+
+    /* Reopen with repair removes the 5 torn bytes; the data is intact. */
+    s = open_mock(&io, MP, 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    after = snapshot(&io, MP);
+    CHECK(after.size == before.size);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(after);
+    free_bytes(before);
+    okv_mock_destroy(&io);
+}
+
+static void test_sync_each_write(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes before;
+    int value = 0;
+
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_EACH_WRITE);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+
+    /* A sync failure after a complete append keeps the record and the store. */
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    CHECK(okv_put(s, "beta", 2) == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    CHECK(okv_get(s, "beta", &value) == OKV_OK && value == 2);
+    {
+        bytes after = snapshot(&io, MP);
+        CHECK(after.size == before.size + 17u);
+        free_bytes(after);
+    }
+    free_bytes(before);
+    CHECK(okv_sync(s) == OKV_OK);
+
+    /* A sync failure after remove keeps the removal in the file and the map. */
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    CHECK(okv_get(s, "alpha", &value) == OKV_NOT_FOUND);
+    CHECK(okv_sync(s) == OKV_OK);
+    okv_close(s);
+
+    /* Reopen replays both records. */
+    memset(&m, 0, sizeof(m));
+    m.present[1] = 1;
+    m.value[1] = 2;
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
+/* ------------------------------------------------------------------ */
 /* Compaction                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -817,7 +1122,11 @@ int main(int argc, char **argv)
     test_every_single_bit_flip();
     test_crafted_invalid_records();
     test_open_and_create();
+    test_open_faults();
+    test_put_remove_faults();
+    test_sync_each_write();
     test_compact_basic();
+    reset_hooks();
 
     printf("internal tests passed (%d checks)\n", checks_run);
     return 0;
