@@ -730,6 +730,7 @@ static void test_open_and_create(void)
     okv_close(NULL);
     CHECK(okv_size(NULL) == 0);
     CHECK(okv_sync(NULL) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_compact(NULL) == OKV_INVALID_ARGUMENT);
     CHECK(okv_put(NULL, "a", 1) == OKV_INVALID_ARGUMENT);
     CHECK(okv_remove(NULL, "a") == OKV_INVALID_ARGUMENT);
     CHECK(okv_foreach(NULL, visit_totals_fn, NULL) == OKV_INVALID_ARGUMENT);

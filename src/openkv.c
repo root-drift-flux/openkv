@@ -1,15 +1,10 @@
 #include <limits.h>
-
 #include <stdint.h>
-
 #include <stdlib.h>
-
 #include <string.h>
 
 #include "hashmap.h"
-
 #include "openkv.h"
-
 #include "openkv_internal.h"
 
 #if CHAR_BIT != 8
@@ -23,6 +18,9 @@
 #if INT_MAX != 2147483647
 #error "openkv requires 32-bit int values"
 #endif
+
+#define OKV_TMP_SUFFIX ".tmp"
+#define OKV_TMP_SUFFIX_LENGTH 4u
 
 #ifdef OPENKV_TESTING
 static int okv_test_failure_armed;
@@ -631,6 +629,190 @@ okv_status okv_sync(openkv *store)
         return OKV_IO_ERROR;
     }
     return file_sync(store) == OKV_OK ? OKV_OK : OKV_IO_ERROR;
+}
+
+typedef struct {
+    openkv *store;
+    okv_file *file;
+    uint64_t offset;
+    okv_status status;
+} compact_context;
+
+static void compact_visit(const char *key, int value, void *context)
+{
+    compact_context *ctx = context;
+    size_t key_len_size;
+    unsigned char *record = NULL;
+    size_t record_size = 0;
+    okv_status status;
+
+    if (ctx->status != OKV_OK) {
+        return;
+    }
+    key_len_size = strlen(key);
+    if (key_len_size > (size_t)OKV_MAX_KEY_LENGTH) {
+        ctx->status = OKV_CAPACITY_OVERFLOW;
+        return;
+    }
+    status = build_record(key, (uint32_t)key_len_size, OKV_RECORD_TYPE_PUT,
+                          value, &record, &record_size);
+    if (status != OKV_OK) {
+        ctx->status = status;
+        return;
+    }
+    if (ctx->offset > UINT64_MAX - (uint64_t)record_size) {
+        OKV_FREE(record);
+        ctx->status = OKV_CAPACITY_OVERFLOW;
+        return;
+    }
+    if (ctx->store->io->write_all_at(ctx->store->io->context, ctx->file,
+                                     ctx->offset, record,
+                                     record_size) != OKV_OK) {
+        ctx->status = OKV_IO_ERROR;
+    } else {
+        ctx->offset += (uint64_t)record_size;
+    }
+    OKV_FREE(record);
+}
+
+/*
+ * Reopens the original path after a failed replacement so the store keeps a
+ * usable handle. If that fails the store is poisoned.
+ */
+static okv_status restore_original(openkv *store, const char *temp_path)
+{
+    int created = 0;
+
+    (void)store->io->remove(store->io->context, temp_path);
+    if (store->io->open(store->io->context, store->path, OKV_OPEN_EXISTING,
+                        &store->file, &created) == OKV_OK) {
+        store->file_open = 1;
+    } else {
+        store->file_open = 0;
+        store->poisoned = 1;
+    }
+    return OKV_IO_ERROR;
+}
+
+okv_status okv_compact(openkv *store)
+{
+    const okv_io_ops *io;
+    char *temp_path = NULL;
+    size_t path_len;
+    okv_file temp_file;
+    int temp_open = 0;
+    int created = 0;
+    okv_status status;
+    okv_status close_status;
+    compact_context ctx;
+    unsigned char header[OKV_HEADER_SIZE];
+    uint64_t compacted_size = 0;
+
+    if (store == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (store->poisoned) {
+        return OKV_IO_ERROR;
+    }
+    io = store->io;
+
+    path_len = strlen(store->path);
+    if (path_len > SIZE_MAX - OKV_TMP_SUFFIX_LENGTH - 1) {
+        return OKV_CAPACITY_OVERFLOW;
+    }
+    temp_path = OKV_MALLOC(path_len + OKV_TMP_SUFFIX_LENGTH + 1);
+    if (temp_path == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    memcpy(temp_path, store->path, path_len);
+    memcpy(temp_path + path_len, OKV_TMP_SUFFIX, OKV_TMP_SUFFIX_LENGTH + 1);
+
+    status = io->open(io->context, temp_path, OKV_OPEN_TRUNCATE, &temp_file,
+                      &created);
+    if (status != OKV_OK) {
+        (void)io->remove(io->context, temp_path);
+        OKV_FREE(temp_path);
+        return OKV_IO_ERROR;
+    }
+    temp_open = 1;
+
+    okv_encode_header(header);
+    status =
+        io->write_all_at(io->context, &temp_file, 0, header, sizeof(header));
+    if (status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort_temp;
+    }
+    ctx.store = store;
+    ctx.file = &temp_file;
+    ctx.offset = OKV_HEADER_SIZE;
+    ctx.status = OKV_OK;
+    if (hm_foreach(store->map, compact_visit, &ctx) != HM_OK) {
+        ctx.status = OKV_IO_ERROR;
+    }
+    if (ctx.status != OKV_OK) {
+        status = ctx.status;
+        goto abort_temp;
+    }
+    compacted_size = ctx.offset;
+
+    status = io->sync(io->context, &temp_file);
+    if (status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort_temp;
+    }
+    close_status = io->close(io->context, &temp_file);
+    temp_open = 0;
+    if (close_status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort_temp;
+    }
+
+    /*
+     * Release the store handle before replacing the target. Windows refuses to
+     * replace an open file, so the handle is closed on every platform.
+     */
+    close_status = io->close(io->context, &store->file);
+    store->file_open = 0;
+    if (close_status != OKV_OK) {
+        goto restore;
+    }
+    status = io->replace(io->context, temp_path, store->path);
+    if (status != OKV_OK) {
+        goto restore;
+    }
+
+    /* The replacement succeeded. Reopen the compacted file. */
+    if (io->open(io->context, store->path, OKV_OPEN_EXISTING, &store->file,
+                 &created) != OKV_OK) {
+        store->poisoned = 1;
+        OKV_FREE(temp_path);
+        return OKV_IO_ERROR;
+    }
+    store->file_open = 1;
+    store->file_size = compacted_size;
+    OKV_FREE(temp_path);
+
+    /*
+     * The compacted file is complete and in place at this point. A failed
+     * parent-directory sync is reported with this status but leaves the store
+     * usable and the file consistent.
+     */
+    return io->sync_parent(io->context, store->path) == OKV_OK ? OKV_OK
+                                                               : OKV_IO_ERROR;
+
+restore:
+    (void)restore_original(store, temp_path);
+    OKV_FREE(temp_path);
+    return OKV_IO_ERROR;
+
+abort_temp:
+    if (temp_open) {
+        (void)io->close(io->context, &temp_file);
+    }
+    (void)io->remove(io->context, temp_path);
+    OKV_FREE(temp_path);
+    return status;
 }
 
 size_t okv_size(const openkv *store)
