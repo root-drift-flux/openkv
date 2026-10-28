@@ -1046,6 +1046,83 @@ static void test_sync_each_write(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Allocation-failure sweeps                                           */
+/* ------------------------------------------------------------------ */
+
+static void test_allocation_sweeps(void)
+{
+    /* Sweep open over every openkv and openhash allocation. */
+    bytes golden = build_golden();
+    for (int hook = 0; hook < 2; hook++) {
+        for (size_t i = 0; i < 64; i++) {
+            okv_mock_io io;
+            openkv *s = NULL;
+            okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+            okv_status st;
+            model m;
+
+            okv_mock_init(&io);
+            CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
+            if (hook == 0) {
+                okv_test_fail_allocation_after(i);
+            } else {
+                hm_test_fail_allocation_after(i);
+            }
+            st = okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io));
+            reset_hooks();
+            if (st == OKV_OK) {
+                golden_model(GOLDEN_COUNT, &m);
+                verify_store(s, &m);
+                okv_close(s);
+                okv_mock_destroy(&io);
+                break;
+            }
+            CHECK(st == OKV_OUT_OF_MEMORY);
+            CHECK(s == NULL && okv_mock_open_count(&io, MP) == 0);
+            okv_mock_destroy(&io);
+            CHECK(i < 63);
+        }
+    }
+
+    /* Sweep put of a new key over both allocators. */
+    for (int hook = 0; hook < 2; hook++) {
+        okv_mock_io io;
+        openkv *s;
+        size_t i;
+        okv_mock_init(&io);
+        s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+        CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+        for (i = 0; i < 64; i++) {
+            bytes before = snapshot(&io, MP);
+            okv_status st;
+            if (hook == 0) {
+                okv_test_fail_allocation_after(i);
+            } else {
+                hm_test_fail_allocation_after(i);
+            }
+            st = okv_put(s, "kk", 5);
+            reset_hooks();
+            if (st == OKV_OK) {
+                free_bytes(before);
+                break;
+            }
+            CHECK(st == OKV_OUT_OF_MEMORY);
+            expect_same_bytes(&io, MP, before);
+            free_bytes(before);
+            {
+                int value = 0;
+                CHECK(okv_get(s, "kk", &value) == OKV_NOT_FOUND);
+                CHECK(okv_size(s) == 1);
+            }
+        }
+        CHECK(i < 64);
+        okv_close(s);
+        okv_mock_destroy(&io);
+    }
+    free_bytes(golden);
+}
+
+/* ------------------------------------------------------------------ */
 /* Compaction                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -1103,6 +1180,108 @@ static void test_compact_basic(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * Sweeps a failure over every call of each adapter operation used by
+ * compaction. Whatever happens, the reopened file must match the model. A
+ * failure before replace must leave the original bytes and no temp file.
+ */
+static void test_compact_fault_sweep(void)
+{
+    static const okv_mock_op ops[] = {
+        OKV_MOCK_OP_OPEN,     OKV_MOCK_OP_WRITE,   OKV_MOCK_OP_SYNC,
+        OKV_MOCK_OP_CLOSE,    OKV_MOCK_OP_REPLACE, OKV_MOCK_OP_SYNC_PARENT,
+        OKV_MOCK_OP_TRUNCATE,
+    };
+    for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
+        for (unsigned long n = 1; n < 64; n++) {
+            okv_mock_io io;
+            openkv *s;
+            model m;
+            bytes original;
+            int post_replace;
+            okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+            okv_status st;
+
+            okv_mock_init(&io);
+            build_compact_store(&io, &s, &m);
+            original = snapshot(&io, MP);
+            okv_mock_reset_counts(&io);
+            okv_mock_fail_on(&io, ops[o], n, 4, 1);
+            st = okv_compact(s);
+            if (!okv_mock_fired(&io, ops[o])) {
+                CHECK(st == OKV_OK);
+                free_bytes(original);
+                okv_close(s);
+                okv_mock_destroy(&io);
+                break;
+            }
+            okv_mock_clear_failures(&io);
+            CHECK(st == OKV_IO_ERROR);
+            CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+
+            /*
+             * Failures before the replacement (every op except the reopen after
+             * replace and the parent sync) must leave the original bytes.
+             */
+            post_replace = ops[o] == OKV_MOCK_OP_SYNC_PARENT ||
+                           (ops[o] == OKV_MOCK_OP_OPEN && n >= 2);
+            if (!post_replace) {
+                expect_same_bytes(&io, MP, original);
+            }
+            free_bytes(original);
+
+            /* The store is usable unless it reports poisoning after replace. */
+            if (okv_put(s, "probe", 99) == OKV_OK) {
+                CHECK(okv_remove(s, "probe") == OKV_OK);
+            } else {
+                CHECK(ops[o] == OKV_MOCK_OP_OPEN && n >= 2);
+            }
+            verify_store(s, &m);
+            okv_close(s);
+
+            /* Reopen: the file must match the model in every case. */
+            s = NULL;
+            CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) ==
+                  OKV_OK);
+            verify_store(s, &m);
+            okv_close(s);
+            okv_mock_destroy(&io);
+        }
+    }
+}
+
+static void test_compact_allocation_sweep(void)
+{
+    for (size_t i = 0; i < 64; i++) {
+        okv_mock_io io;
+        openkv *s;
+        model m;
+        bytes before;
+        okv_status st;
+
+        okv_mock_init(&io);
+        build_compact_store(&io, &s, &m);
+        before = snapshot(&io, MP);
+        okv_test_fail_allocation_after(i);
+        st = okv_compact(s);
+        reset_hooks();
+        if (st == OKV_OK) {
+            verify_store(s, &m);
+            free_bytes(before);
+            okv_close(s);
+            okv_mock_destroy(&io);
+            break;
+        }
+        CHECK(st == OKV_OUT_OF_MEMORY);
+        expect_same_bytes(&io, MP, before);
+        CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+        verify_store(s, &m);
+        free_bytes(before);
+        okv_close(s);
+        okv_mock_destroy(&io);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
@@ -1125,7 +1304,10 @@ int main(int argc, char **argv)
     test_open_faults();
     test_put_remove_faults();
     test_sync_each_write();
+    test_allocation_sweeps();
     test_compact_basic();
+    test_compact_fault_sweep();
+    test_compact_allocation_sweep();
     reset_hooks();
 
     printf("internal tests passed (%d checks)\n", checks_run);
