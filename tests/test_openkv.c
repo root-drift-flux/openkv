@@ -7,27 +7,19 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-
 #if defined(_MSC_VER)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
 #include <limits.h>
-
 #include <stdint.h>
-
 #include <stdio.h>
-
 #include <stdlib.h>
-
 #include <string.h>
 
 #include "hashmap_internal.h"
-
 #include "mock_io.h"
-
 #include "openkv.h"
-
 #include "openkv_internal.h"
 
 #define MP "/kv/test.kv"
@@ -65,7 +57,6 @@ static uint32_t reference_crc32(const unsigned char *data, size_t length)
 static const char *const KEYS[6] = {
     "alpha", "beta", "", "gamma", "delta", "kk"
 };
-
 #define KEY_COUNT 6
 
 typedef struct {
@@ -277,7 +268,6 @@ static const golden_op GOLDEN[] = {
     { 0, 0, 1 },       { 0, 1, -2 }, { 0, 2, 7 },       { 0, 0, 3 },
     { 0, 3, INT_MAX }, { 1, 1, 0 },  { 0, 4, INT_MIN },
 };
-
 #define GOLDEN_COUNT (sizeof(GOLDEN) / sizeof(GOLDEN[0]))
 
 static void golden_model(size_t applied, model *m)
@@ -680,7 +670,6 @@ static okv_status invalid_status(void)
 {
     return (okv_status)99;
 }
-
 /* NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange) */
 
 static void test_open_and_create(void)
@@ -1282,6 +1271,64 @@ static void test_compact_allocation_sweep(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Randomized reference model                                          */
+/* ------------------------------------------------------------------ */
+
+static uint32_t xorshift(uint32_t *state)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void test_random_model(uint32_t seed)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    uint32_t state = seed;
+
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    memset(&m, 0, sizeof(m));
+
+    for (int step = 0; step < 4000; step++) {
+        int k = (int)(xorshift(&state) % KEY_COUNT);
+        uint32_t op = xorshift(&state) % 100;
+        if (op < 45) {
+            int v = (int)(xorshift(&state) % 2001u) - 1000;
+            CHECK(okv_put(s, KEYS[k], v) == OKV_OK);
+            m.present[k] = 1;
+            m.value[k] = v;
+        } else if (op < 75) {
+            okv_status st = okv_remove(s, KEYS[k]);
+            if (m.present[k]) {
+                CHECK(st == OKV_OK);
+                m.present[k] = 0;
+            } else {
+                CHECK(st == OKV_NOT_FOUND);
+            }
+        } else if (op < 85) {
+            okv_close(s);
+            s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+        } else if (op < 93) {
+            CHECK(okv_compact(s) == OKV_OK);
+        } else {
+            CHECK(okv_sync(s) == OKV_OK);
+        }
+        if (step % 50 == 0) {
+            verify_store(s, &m);
+        }
+    }
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "--emit") == 0) {
@@ -1308,8 +1355,10 @@ int main(int argc, char **argv)
     test_compact_basic();
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
-    reset_hooks();
+    test_random_model(UINT32_C(0x6d2b79f5));
+    test_random_model(UINT32_C(0x1b873593));
 
+    reset_hooks();
     printf("internal tests passed (%d checks)\n", checks_run);
     return 0;
 }
