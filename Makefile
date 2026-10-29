@@ -28,6 +28,8 @@ MOCK_OBJ = $(BUILD)/mock_io.o
 LIB = $(BUILD)/libopenkv.a
 LIB_OBJS = $(BUILD)/openkv.o $(BUILD)/format.o $(BUILD)/platform.o
 TEST_BIN = $(BUILD)/test_openkv
+STRESS_BIN = $(BUILD)/test_openkv_stress
+STRESS_ARGS ?= 0x9e3779b9 20000
 
 all: $(LIB) $(HASH_OBJ) $(MOCK_OBJ)
 
@@ -56,15 +58,21 @@ $(TEST_BIN): tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATF
 	$(CC) $(COMMON) -DOPENKV_TESTING -DOPENHASH_TESTING $(LDFLAGS) -o $@ \
 		tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC) $(LDLIBS)
 
+$(STRESS_BIN): tests/stress_openkv.c $(LIB) $(HASH_OBJ) | $(BUILD)
+	$(CC) $(COMMON) $(LDFLAGS) -o $@ tests/stress_openkv.c $(LIB) $(HASH_OBJ) $(LDLIBS)
+
 test: $(TEST_BIN)
 	./$(TEST_BIN) tests/fixtures/golden.kv
 
+stress: $(STRESS_BIN)
+	./$(STRESS_BIN) $(STRESS_ARGS) $(BUILD)
+
 werror:
 	$(MAKE) clean
-	$(MAKE) WERROR=1 all test
+	$(MAKE) WERROR=1 all test stress
 	$(MAKE) clean
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test werror clean
+.PHONY: all test stress werror clean
