@@ -28,6 +28,7 @@ MOCK_OBJ = $(BUILD)/mock_io.o
 LIB = $(BUILD)/libopenkv.a
 LIB_OBJS = $(BUILD)/openkv.o $(BUILD)/format.o $(BUILD)/platform.o
 TEST_BIN = $(BUILD)/test_openkv
+API_BIN = $(BUILD)/test_openkv_api
 STRESS_BIN = $(BUILD)/test_openkv_stress
 STRESS_ARGS ?= 0x9e3779b9 20000
 
@@ -61,8 +62,12 @@ $(TEST_BIN): tests/test_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATF
 $(STRESS_BIN): tests/stress_openkv.c $(LIB) $(HASH_OBJ) | $(BUILD)
 	$(CC) $(COMMON) $(LDFLAGS) -o $@ tests/stress_openkv.c $(LIB) $(HASH_OBJ) $(LDLIBS)
 
-test: $(TEST_BIN)
+$(API_BIN): tests/test_openkv_api.c $(LIB) $(HASH_OBJ) | $(BUILD)
+	$(CC) $(COMMON) $(LDFLAGS) -o $@ tests/test_openkv_api.c $(LIB) $(HASH_OBJ) $(LDLIBS)
+
+test: $(TEST_BIN) $(API_BIN)
 	./$(TEST_BIN) tests/fixtures/golden.kv
+	./$(API_BIN) $(BUILD)
 
 stress: $(STRESS_BIN)
 	./$(STRESS_BIN) $(STRESS_ARGS) $(BUILD)
