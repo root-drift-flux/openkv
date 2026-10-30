@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(openhash 1.0 CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/openkvTargets.cmake")
+
+check_required_components(openkv)
