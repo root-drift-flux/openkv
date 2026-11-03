@@ -29,6 +29,9 @@ LIB = $(BUILD)/libopenkv.a
 LIB_OBJS = $(BUILD)/openkv.o $(BUILD)/format.o $(BUILD)/platform.o
 TEST_BIN = $(BUILD)/test_openkv
 API_BIN = $(BUILD)/test_openkv_api
+CONSUMER_C = $(BUILD)/consumer_c
+CONSUMER_CPP = $(BUILD)/consumer_cpp
+CXX ?= g++
 STRESS_BIN = $(BUILD)/test_openkv_stress
 STRESS_ARGS ?= 0x9e3779b9 20000
 
@@ -69,6 +72,16 @@ test: $(TEST_BIN) $(API_BIN)
 	./$(TEST_BIN) tests/fixtures/golden.kv
 	./$(API_BIN) $(BUILD)
 
+$(CONSUMER_C): tests/package/main.c $(LIB) $(HASH_OBJ) | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -I. -o $@ tests/package/main.c $(LIB) $(HASH_OBJ)
+
+$(CONSUMER_CPP): tests/package/main.cpp $(LIB) $(HASH_OBJ) | $(BUILD)
+	$(CXX) -std=c++11 -Wall -Wextra -Wpedantic -Werror -I. -o $@ tests/package/main.cpp $(LIB) $(HASH_OBJ)
+
+consumer: $(CONSUMER_C) $(CONSUMER_CPP)
+	./$(CONSUMER_C) $(BUILD)/consumer-c.kv
+	./$(CONSUMER_CPP) $(BUILD)/consumer-cpp.kv
+
 stress: $(STRESS_BIN)
 	./$(STRESS_BIN) $(STRESS_ARGS) $(BUILD)
 
@@ -80,4 +93,4 @@ werror:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test stress werror clean
+.PHONY: all test stress consumer werror clean
