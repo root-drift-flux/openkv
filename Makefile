@@ -34,6 +34,11 @@ CONSUMER_CPP = $(BUILD)/consumer_cpp
 CXX ?= g++
 STRESS_BIN = $(BUILD)/test_openkv_stress
 STRESS_ARGS ?= 0x9e3779b9 20000
+FUZZ_CC ?= clang
+FUZZ_CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -g -O1 \
+	-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer
+FUZZ_TIME ?= 10
+FUZZ_BIN = $(BUILD)/fuzz_openkv
 
 all: $(LIB) $(HASH_OBJ) $(MOCK_OBJ)
 
@@ -78,6 +83,15 @@ $(CONSUMER_C): tests/package/main.c $(LIB) $(HASH_OBJ) | $(BUILD)
 $(CONSUMER_CPP): tests/package/main.cpp $(LIB) $(HASH_OBJ) | $(BUILD)
 	$(CXX) -std=c++11 -Wall -Wextra -Wpedantic -Werror -I. -o $@ tests/package/main.cpp $(LIB) $(HASH_OBJ)
 
+$(FUZZ_BIN): fuzz/fuzz_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC) src/openkv_internal.h src/mock_io.h | $(BUILD)
+	$(FUZZ_CC) $(CPPFLAGS) $(FUZZ_CFLAGS) $(WERROR_FLAGS) -DOPENKV_TESTING -DOPENHASH_TESTING $(INCLUDES) -o $@ fuzz/fuzz_openkv.c src/openkv.c src/format.c src/mock_io.c $(PLATFORM_SRC) $(HASH_SRC)
+
+fuzz: $(FUZZ_BIN)
+	rm -rf $(BUILD)/fuzz-corpus
+	mkdir -p $(BUILD)/fuzz-corpus
+	cp fuzz/corpus/* $(BUILD)/fuzz-corpus/
+	./$(FUZZ_BIN) $(BUILD)/fuzz-corpus -max_total_time=$(FUZZ_TIME) -max_len=4096
+
 consumer: $(CONSUMER_C) $(CONSUMER_CPP)
 	./$(CONSUMER_C) $(BUILD)/consumer-c.kv
 	./$(CONSUMER_CPP) $(BUILD)/consumer-cpp.kv
@@ -93,4 +107,4 @@ werror:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test stress consumer werror clean
+.PHONY: all test stress consumer fuzz werror clean
