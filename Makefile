@@ -39,6 +39,9 @@ FUZZ_CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -g -O1 \
 	-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer
 FUZZ_TIME ?= 10
 FUZZ_BIN = $(BUILD)/fuzz_openkv
+BENCH_BIN = $(BUILD)/bench_openkv
+BENCH_CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2 -g
+BENCH_RUNS ?= 5
 
 all: $(LIB) $(HASH_OBJ) $(MOCK_OBJ)
 
@@ -92,6 +95,12 @@ fuzz: $(FUZZ_BIN)
 	cp fuzz/corpus/* $(BUILD)/fuzz-corpus/
 	./$(FUZZ_BIN) $(BUILD)/fuzz-corpus -max_total_time=$(FUZZ_TIME) -max_len=4096
 
+$(BENCH_BIN): bench/bench_openkv.c src/openkv.c src/format.c $(PLATFORM_SRC) $(HASH_SRC) src/openkv_internal.h openkv.h | $(BUILD)
+	$(CC) $(CPPFLAGS) $(BENCH_CFLAGS) $(WERROR_FLAGS) $(INCLUDES) -o $@ bench/bench_openkv.c src/openkv.c src/format.c $(PLATFORM_SRC) $(HASH_SRC) $(LDLIBS)
+
+bench: $(BENCH_BIN)
+	cd $(BUILD) && ./bench_openkv $(BENCH_RUNS)
+
 consumer: $(CONSUMER_C) $(CONSUMER_CPP)
 	./$(CONSUMER_C) $(BUILD)/consumer-c.kv
 	./$(CONSUMER_CPP) $(BUILD)/consumer-cpp.kv
@@ -107,4 +116,4 @@ werror:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test stress consumer fuzz werror clean
+.PHONY: all test stress consumer fuzz bench werror clean
