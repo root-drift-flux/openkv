@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Every job checks out the pinned openhash v1.0.0 source into deps/openhash,
+# installs it into prefix/, and then builds openkv against that installed
+# package. This matches the local verification path.
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: gcc
+            configure_args: -DCMAKE_C_COMPILER=gcc
+          - os: ubuntu-latest
+            compiler: clang
+            configure_args: -DCMAKE_C_COMPILER=clang
+          # Use the Intel runner pool to avoid arm64 capacity queues.
+          - os: macos-15-intel
+            compiler: clang
+            configure_args: -DCMAKE_C_COMPILER=clang
+          - os: windows-latest
+            compiler: msvc
+            configure_args: ""
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} (${{ matrix.compiler }})
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Install openhash
+        shell: bash
+        run: |
+          cmake -S deps/openhash -B deps/build-openhash -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build deps/build-openhash --config Release
+          cmake --install deps/build-openhash --config Release
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build ${{ matrix.configure_args }} -DCMAKE_PREFIX_PATH="$PWD/prefix" -DOPENKV_OPENHASH_SOURCE_DIR="$PWD/deps/openhash" -DCMAKE_BUILD_TYPE=Release -DOPENKV_BUILD_TESTS=ON -DOPENKV_BUILD_STRESS=ON -DOPENKV_BUILD_BENCHMARKS=ON -DOPENKV_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Run sanitizer suite
+        run: make sanitize OPENHASH_DIR=deps/openhash CC=clang
+
+  memcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Run memcheck
+        run: make memcheck OPENHASH_DIR=deps/openhash
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format clang-tidy
+      - name: Check formatting
+        run: make format-check OPENHASH_DIR=deps/openhash
+      - name: Run static analysis
+        run: make tidy OPENHASH_DIR=deps/openhash
+      - name: Build and test with warnings as errors
+        run: make werror OPENHASH_DIR=deps/openhash
+
+  fuzzing:
+    runs-on: ubuntu-latest
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Run bounded fuzzing
+        run: make fuzz OPENHASH_DIR=deps/openhash FUZZ_CC=clang FUZZ_TIME=5
+
+  package-consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Install openhash
+        run: |
+          cmake -S deps/openhash -B deps/build-openhash -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build deps/build-openhash --config Release
+          cmake --install deps/build-openhash --config Release
+      - name: Build and install openkv
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/prefix" -DOPENKV_OPENHASH_SOURCE_DIR="$PWD/deps/openhash" -DOPENKV_BUILD_TESTS=OFF
+          cmake --build build --config Release
+          cmake --install build --config Release --prefix "$PWD/okv-prefix"
+      - name: Build and run consumers
+        run: |
+          cmake -S tests/package -B consumer-build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/okv-prefix;$PWD/prefix"
+          cmake --build consumer-build --config Release
+          ./consumer-build/openkv_c_consumer
+          ./consumer-build/openkv_cpp_consumer
+
+  linux-32-bit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out openhash v1.0.0
+        uses: actions/checkout@v7
+        with:
+          repository: root-drift-flux/openhash
+          ref: v1.0.0
+          path: deps/openhash
+      - name: Install 32-bit toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Install openhash (32-bit)
+        run: |
+          cmake -S deps/openhash -B deps/build-openhash -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32 -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build deps/build-openhash --config Release
+          cmake --install deps/build-openhash --config Release
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/prefix" -DOPENKV_OPENHASH_SOURCE_DIR="$PWD/deps/openhash" -DOPENKV_BUILD_TESTS=ON -DOPENKV_BUILD_STRESS=ON -DCMAKE_C_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
