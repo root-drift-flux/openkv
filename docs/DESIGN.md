@@ -1,0 +1,150 @@
+# openkv design
+
+openkv is a persistent string-to-int store in C11. It keeps every live entry in
+an in-memory openhash map and records each change in an append-only log file.
+On open, the log is replayed to rebuild the map.
+
+## Storage model
+
+- The file is a 13-byte header followed by zero or more records.
+- A PUT record sets or updates a key. A REMOVE record deletes a key.
+- The in-memory map is the source of truth for reads. The file is the source
+  of truth after a reopen.
+- Compaction rewrites the file as a header plus one PUT record per live key.
+
+## On-disk format (version 1)
+
+All multi-byte integers are little-endian. Values are two's-complement int32
+stored in 4 bytes. Keys are raw bytes with no NUL terminator.
+
+### Header (13 bytes)
+
+| Offset | Size | Field                              |
+| ------ | ---- | ---------------------------------- |
+| 0      | 8    | magic ASCII bytes `OPENKV01`       |
+| 8      | 4    | `version` uint32 LE, must be `1`   |
+| 12     | 1    | `flags` uint8, must be `0`         |
+
+Any other magic, version, or flags value, and any file shorter than 13 bytes,
+is `OKV_CORRUPT`. This holds under the repair policy too.
+
+### Record
+
+| Offset    | Size    | Field                                              |
+| --------- | ------- | -------------------------------------------------- |
+| 0         | 1       | type: `0x01` PUT, `0x02` REMOVE                    |
+| 1         | 4       | key_len uint32 LE, 0 to `OKV_MAX_KEY_LENGTH`       |
+| 5         | 4       | value int32 LE, must be 0 for REMOVE               |
+| 9         | key_len | raw key bytes                                      |
+| 9+key_len | 4       | CRC32 uint32 LE                                    |
+
+Rules:
+
+- `key_len > OKV_MAX_KEY_LENGTH` is corrupt. `OKV_MAX_KEY_LENGTH` is 1048576.
+- A REMOVE with a nonzero value is corrupt.
+- An empty key (`key_len == 0`) is valid.
+- Records are contiguous. A valid file ends exactly at a record boundary.
+- During replay, a REMOVE for an absent key is a valid no-op. The public
+  `okv_remove` still returns `OKV_NOT_FOUND` and appends nothing in that case.
+- The record size is `9 + key_len + 4` bytes, computed with checked arithmetic.
+
+### CRC32
+
+CRC32 is the IEEE 802.3 reflected polynomial `0xEDB88320`, with initial value
+`0xFFFFFFFF` and final xor `0xFFFFFFFF`. This is the standard zlib CRC32. It is
+computed over bytes from the type byte through the end of the key, which is
+`9 + key_len` bytes. The check value for ASCII `123456789` is `0xCBF43926`.
+
+The committed fixture `tests/fixtures/golden.kv` was produced by the
+implementation and was cross-checked against Python's `zlib.crc32`.
+
+## Open and replay
+
+1. Validate the header. A missing file returns `OKV_NOT_FOUND` unless
+   `create_if_missing` is set, in which case a new file is created with a synced
+   header and the parent directory is synced.
+2. Replay records from offset 13. Each record is read in full, its CRC is
+   verified, and then it is applied to the map.
+3. Track the offset of the last valid record boundary.
+
+Tail policies:
+
+- `OKV_TAIL_STRICT`: any invalid or truncated record makes open fail with
+  `OKV_CORRUPT`. The partially built map is freed and no entries are returned.
+- `OKV_TAIL_REPAIR`: the file is truncated to the last valid record boundary and
+  synced. Only the tail after the valid header is affected. If the truncate or
+  sync fails, open returns `OKV_IO_ERROR`.
+
+Open allocates everything it needs before creating a file. If the map or a
+buffer cannot be allocated, open returns `OKV_OUT_OF_MEMORY` and no file is
+left behind.
+
+## Writes and rollback
+
+`okv_put` builds the record, updates the map, and then appends the record.
+
+- If the map update fails with out-of-memory, nothing was appended and the map
+  is unchanged, so the file and map are unchanged.
+- If the append fails, the file is truncated back to its previous size and the
+  map entry is restored to its old value, or removed if the key was new. The
+  store remains usable.
+- If that truncate or the map restore fails, the store is poisoned. Writes,
+  compaction, and sync then return `OKV_IO_ERROR`. Reads stay safe.
+- With `OKV_SYNC_EACH_WRITE`, a sync failure returns `OKV_IO_ERROR` after the
+  complete record is in the file. The store stays usable and a retried
+  `okv_sync` can succeed.
+
+## Compaction
+
+`okv_compact` does the following:
+
+1. Write a temporary file `<path>.tmp` containing the header and one PUT record
+   per live key, in map iteration order. Sync it.
+2. Close the store's file handle. This is done on every platform, because
+   Windows refuses to replace an open file.
+3. Replace the store path with the temporary file (`MoveFileExW` on Windows,
+   `rename` on POSIX).
+4. Reopen the store at the path.
+
+Failure handling:
+
+- Failure before the store handle is closed (writing, syncing, or closing the
+  temporary file): the temporary file is removed. The store handle was never
+  released, so the original bytes and map are unchanged.
+- Failure of the replace itself: the temporary file is removed and the original
+  file is reopened. The store stays usable if the reopen succeeds.
+- Failure to reopen after a successful replace: the store is poisoned. The
+  compacted file is in place on disk, and a new open of the path sees it.
+
+## Durability
+
+- `okv_sync` calls `fsync` on POSIX and `FlushFileBuffers` on Windows.
+- New files are synced and then their parent directory is synced on POSIX, so
+  the directory entry is durable.
+- On Windows, the parent directory sync is a no-op. Directory entry durability
+  is not guaranteed there.
+- On macOS, `fsync` does not flush the drive's write cache. openkv does not
+  use `F_FULLFSYNC`. Durability on macOS is therefore weaker than on Linux.
+- With `OKV_SYNC_MANUAL` (the default), a crash can lose writes that were not
+  followed by `okv_sync`. A reopen then sees a valid prefix of the log.
+
+## Platform adapter
+
+The core code talks to the file system only through `okv_io_ops` and an
+`okv_file` value type. Adapters are selected at build time.
+
+- `src/platform_posix.c` uses `open`, `pread`, `pwrite`, `fsync`, `ftruncate`,
+  `rename`, and `fstat`, with loops for `EINTR` and short transfers.
+- `src/platform_win32.c` uses `CreateFileW`, overlapped reads and writes,
+  `FlushFileBuffers`, `SetEndOfFile`, and `MoveFileExW`. Paths are converted
+  from UTF-8 to UTF-16.
+- `src/mock_io.c` is an in-memory adapter used by the tests and the fuzzer. It
+  supports fault injection per operation, partial writes, short reads, and
+  Windows-style replace semantics that refuse to replace an open file.
+
+The public header `openkv.h` contains no test hooks. Test hooks live in
+`src/openkv_internal.h` and are compiled only with `OPENKV_TESTING`.
+
+## Concurrency
+
+A store is not thread-safe. Callers must serialize access to a store.
