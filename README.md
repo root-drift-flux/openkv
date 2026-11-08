@@ -1,0 +1,114 @@
+# openkv
+
+openkv is a persistent string-to-int store written in C11. Each live entry is
+kept in memory, and every change is appended to a log file that is replayed on
+open. It is built on [openhash](https://github.com/root-drift-flux/openhash)
+v1.0.0.
+
+Version: 1.0.0. Public API: `openkv.h`.
+
+## Example
+
+```c
+#include <stdio.h>
+#include <openkv.h>
+
+int main(void)
+{
+    okv_options options;
+    openkv *store = NULL;
+    int value = 0;
+
+    options.create_if_missing = 1;
+    options.tail_policy = OKV_TAIL_STRICT;
+    options.sync_policy = OKV_SYNC_MANUAL;
+
+    if (okv_open("counters.kv", &options, &store) != OKV_OK) {
+        return 1;
+    }
+    (void)okv_put(store, "visits", 42);
+    if (okv_get(store, "visits", &value) == OKV_OK) {
+        printf("visits = %d\n", value);
+    }
+    (void)okv_sync(store);
+    okv_close(store);
+    return 0;
+}
+```
+
+## API summary
+
+- `okv_open` opens or creates a store. Options may be `NULL` for defaults.
+- `okv_put`, `okv_get`, `okv_remove` operate on NUL-terminated keys. The empty
+  key is valid. Keys are at most `OKV_MAX_KEY_LENGTH` bytes (1 MiB).
+- `okv_sync` flushes the log to disk. `okv_close` does not sync implicitly.
+- `okv_compact` rewrites the log to contain only live entries.
+- `okv_size` and `okv_foreach` report the live entries.
+
+Each function's contract is documented in `openkv.h`. Statuses are listed there
+too, and `okv_status_string` returns a readable name for each.
+
+## Building
+
+The library needs the openhash v1.0.0 source tree for its tests, and the
+installed package for the library itself.
+
+CMake:
+
+```
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<openhash prefix>
+cmake --build build
+cmake --install build --prefix <install prefix>
+```
+
+To build the tests, set `-DOPENKV_BUILD_TESTS=ON` and
+`-DOPENKV_OPENHASH_SOURCE_DIR=<openhash source tree>` (or place openhash next to
+this directory). See `docs/TESTING.md`.
+
+Makefile:
+
+```
+make OPENHASH_DIR=../openhash test
+```
+
+The Makefile builds into `build/` and needs GCC or Clang, `ar`, and, for the
+optional targets, clang-format, clang-tidy, valgrind, and clang with libFuzzer.
+
+## Installed package
+
+After installing, a consumer can use:
+
+```cmake
+find_package(openkv 1.0 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE openkv::openkv)
+```
+
+The consumer example is in `tests/package/`. Installing with
+`OPENKV_USE_FETCHCONTENT` installs the library and header but not the CMake
+package files. See `CMakeLists.txt`.
+
+## Durability and limits
+
+- The default sync policy is manual. Writes that were not followed by
+  `okv_sync` may be lost in a crash. A reopen then sees a valid prefix of the
+  log.
+- Compaction is atomic with respect to the file path on POSIX and Windows. The
+  full behavior, including failure cases, is in `docs/DESIGN.md`.
+- macOS `fsync` does not flush the drive's write cache. Windows does not sync the
+  parent directory after creating a file.
+- A store is not thread-safe.
+
+## Documentation
+
+- `docs/DESIGN.md`: file format, recovery, rollback, compaction, durability.
+- `docs/TESTING.md`: test suites, commands, results, and breakage checks.
+- `docs/BENCHMARKS.md`: measured numbers and the environment they came from.
+
+## License
+
+openkv is released into the public domain under the Unlicense. See `LICENSE`.
+
+## Status
+
+Linux builds and tests were run locally. The Windows, macOS, MSVC, and 32-bit
+CI jobs are defined in `.github/workflows/ci.yml` but have not been run.
