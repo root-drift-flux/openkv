@@ -608,6 +608,63 @@ static void test_relative_path_after_chdir(void)
 }
 
 /*
+ * A leftover <path>.tmp is replaced. A leftover symbolic link at that name is
+ * removed as a link, and the file it points to is not touched.
+ */
+static void test_compaction_reserved_temp_name(void)
+{
+    char path[512];
+    char tmp[520];
+    char victim[512];
+    char key[32];
+    openkv *s;
+    okv_options options = default_options();
+    static const char victim_name[] = "okv-api-victim.kv";
+
+    make_path(path, sizeof(path), "reserved");
+    make_path(victim, sizeof(victim), "victim");
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    remove_test_files(path);
+    remove_test_files(victim);
+    options.create_if_missing = 1;
+    s = open_ok(path, &options);
+    for (int i = 0; i < 10; i++) {
+        snprintf(key, sizeof(key), "r-%02d", i);
+        CHECK(okv_put(s, key, i) == OKV_OK);
+    }
+    for (int i = 0; i < 4; i++) {
+        snprintf(key, sizeof(key), "r-%02d", i);
+        CHECK(okv_remove(s, key) == OKV_OK);
+    }
+
+    /* A leftover regular file is replaced by the new temporary file. */
+    write_bytes(tmp, (const unsigned char *)"stale", 5);
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(!file_exists(tmp));
+    CHECK(okv_size(s) == 6);
+    expect_value(s, "r-09", 9);
+
+    /* A leftover symbolic link is removed; its target keeps its bytes. */
+    write_bytes(victim, (const unsigned char *)"victim-bytes", 12);
+    CHECK(okv_put(s, "r-10", 10) == OKV_OK);
+    CHECK(symlink(victim_name, tmp) == 0);
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(file_holds(victim, "victim-bytes", 12));
+    CHECK(!file_exists(tmp));
+    CHECK(okv_size(s) == 7);
+    okv_close(s);
+
+    options.create_if_missing = 0;
+    s = open_ok(path, &options);
+    CHECK(okv_size(s) == 7);
+    expect_value(s, "r-10", 10);
+    expect_absent(s, "r-00");
+    okv_close(s);
+    (void)remove(victim);
+    remove_test_files(path);
+}
+
+/*
  * Compacting through a symbolic link keeps the link and compacts the target.
  */
 static void test_compaction_through_symlink(void)
@@ -692,6 +749,7 @@ int main(int argc, char **argv)
 #if !defined(_WIN32)
     test_relative_path_after_chdir();
     test_compaction_through_symlink();
+    test_compaction_reserved_temp_name();
 #endif
 
     printf("API tests passed (%d checks)\n", checks_run);

@@ -25,7 +25,9 @@ typedef struct okv_file {
 typedef enum {
     OKV_OPEN_EXISTING = 0,  /* Missing file -> OKV_NOT_FOUND. */
     OKV_OPEN_OR_CREATE = 1, /* Open or create; out_created reports creation. */
-    OKV_OPEN_TRUNCATE = 2   /* Create or truncate to zero length. */
+    OKV_OPEN_TRUNCATE = 2   /* Create a new empty file. Any leftover entry at
+                               path, including a symbolic link, is removed first
+                               and never followed. */
 } okv_open_mode;
 
 typedef struct okv_io_ops {

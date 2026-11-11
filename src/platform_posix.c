@@ -57,7 +57,12 @@ static okv_status okv_posix_open(void *context, const char *path,
             return errno == ENOENT ? OKV_NOT_FOUND : OKV_IO_ERROR;
         }
     } else if (mode == OKV_OPEN_TRUNCATE) {
-        fd = okv_posix_retry_open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+        /* unlink removes a leftover symbolic link itself, not its target. */
+        if (unlink(path) != 0 && errno != ENOENT) {
+            return OKV_IO_ERROR;
+        }
+        fd = okv_posix_retry_open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW,
+                                  0666);
         if (fd < 0) {
             return OKV_IO_ERROR;
         }

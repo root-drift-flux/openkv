@@ -84,8 +84,10 @@ static okv_status okv_win32_open(void *context, const char *path,
                        : OKV_IO_ERROR;
         }
     } else if (mode == OKV_OPEN_TRUNCATE) {
+        /* Remove a leftover entry first; CREATE_NEW never reuses one. */
+        (void)DeleteFileW(wide_path);
         handle = CreateFileW(wide_path, GENERIC_READ | GENERIC_WRITE, share,
-                             NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                             NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (handle == INVALID_HANDLE_VALUE) {
             free(wide_path);
             return OKV_IO_ERROR;

@@ -114,6 +114,12 @@ reopen, and the parent directory sync all use the resolved path.
 
 1. Write a temporary file `<path>.tmp` containing the header and one PUT record
    per live key, in map iteration order. Sync it.
+
+   The name `<path>.tmp` is reserved by the store. Any entry already there is
+   removed first, so a leftover file is replaced. A leftover symbolic link is
+   removed as a link and its target is not touched. The new file is then
+   created exclusively (`O_EXCL` with `O_NOFOLLOW` on POSIX, `CREATE_NEW` on
+   Windows).
 2. Close the store's file handle. This is done on every platform, because
    Windows refuses to replace an open file.
 3. Replace the store path with the temporary file (`MoveFileExW` on Windows,

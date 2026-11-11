@@ -90,6 +90,11 @@ okv_status okv_sync(openkv *store);
  * Atomically compacts the log to a header plus PUT records for all live
  * entries. On failure before replacement, the original file and map remain
  * intact and the temporary file is removed when possible.
+ *
+ * The temporary file is <path>.tmp, and the store reserves that name. Any entry
+ * already at that name, including a symbolic link, is deleted before the new
+ * temporary file is created exclusively. A symbolic link is removed, and its
+ * target is not touched. Do not use <path>.tmp for other data.
  */
 okv_status okv_compact(openkv *store);
 

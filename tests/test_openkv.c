@@ -1213,6 +1213,28 @@ static void test_compact_basic(void)
     okv_mock_destroy(&io);
 }
 
+/* A leftover temporary file from an earlier compaction is replaced. */
+static void test_compact_leftover_temp(void)
+{
+    static const unsigned char junk[] = "stale temp bytes";
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes b;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    CHECK(okv_mock_set_file(&io, MP ".tmp", junk, sizeof(junk) - 1));
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    verify_store(s, &m);
+    b = snapshot(&io, MP);
+    CHECK(b.size == 13u + 18u + 18u);
+    free_bytes(b);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /*
  * Sweeps a failure over every call of each adapter operation used by
  * compaction. Whatever happens, the reopened file must match the model. A
@@ -1398,6 +1420,7 @@ int main(int argc, char **argv)
     test_sync_each_write();
     test_allocation_sweeps();
     test_compact_basic();
+    test_compact_leftover_temp();
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
     test_random_model(UINT32_C(0x6d2b79f5));
