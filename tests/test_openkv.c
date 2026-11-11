@@ -863,6 +863,50 @@ static void reset_hooks(void)
     hm_test_allow_all_allocations();
 }
 
+/* A path resolution failure at open cleans up like any other open failure. */
+static void test_resolve_faults(void)
+{
+    okv_mock_io io;
+    openkv *s = NULL;
+    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    bytes before;
+
+    /* Existing file: resolution fails, the file is kept and closed. */
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+    okv_close(s);
+    before = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_RESOLVE, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_RESOLVE));
+    okv_mock_clear_failures(&io);
+    CHECK(s == NULL && okv_mock_open_count(&io, MP) == 0);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+    okv_mock_destroy(&io);
+
+    /* Created file: resolution fails, so the file just created is removed. */
+    okv_mock_init(&io);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_RESOLVE, 1, 0, 1);
+    CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
+          OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_RESOLVE));
+    okv_mock_clear_failures(&io);
+    CHECK(s == NULL);
+    CHECK(!okv_mock_file_exists(&io, MP));
+    CHECK(okv_mock_file_count(&io) == 0);
+    CHECK(okv_mock_open_count(&io, MP) == 0);
+
+    /* With the fault cleared the same open succeeds. */
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_size(s) == 0);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 static void test_put_remove_faults(void)
 {
     okv_mock_io io;
@@ -1349,6 +1393,7 @@ int main(int argc, char **argv)
     test_crafted_invalid_records();
     test_open_and_create();
     test_open_faults();
+    test_resolve_faults();
     test_put_remove_faults();
     test_sync_each_write();
     test_allocation_sweeps();

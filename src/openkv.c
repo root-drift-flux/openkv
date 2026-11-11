@@ -330,6 +330,7 @@ static okv_status open_store(const char *path, const okv_options *options,
     okv_status status = OKV_OK;
     okv_open_mode mode;
     int created = 0;
+    char *resolved = NULL;
 
     if (out_store == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -393,12 +394,25 @@ static okv_status open_store(const char *path, const okv_options *options,
     }
     store->file_open = 1;
 
+    /*
+     * Later operations use the absolute path, so a chdir after open cannot
+     * redirect them and a symbolic link is replaced only through its target.
+     */
+    status = io->resolve(io->context, path, &resolved);
+    if (status != OKV_OK) {
+        status = status == OKV_OUT_OF_MEMORY ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
+        goto fail_resolved;
+    }
+    OKV_FREE(store->path);
+    store->path = resolved;
+    resolved = NULL;
+
     if (created) {
         unsigned char header[OKV_HEADER_SIZE];
         okv_encode_header(header);
         if (file_write(store, 0, header, sizeof(header)) != OKV_OK ||
             file_sync(store) != OKV_OK ||
-            io->sync_parent(io->context, path) != OKV_OK) {
+            io->sync_parent(io->context, store->path) != OKV_OK) {
             status = OKV_IO_ERROR;
             goto fail_created;
         }
@@ -433,10 +447,16 @@ static okv_status open_store(const char *path, const okv_options *options,
     *out_store = store;
     return OKV_OK;
 
+fail_resolved:
+    if (created) {
+        goto fail_created;
+    }
+    goto fail;
+
 fail_created:
     (void)io->close(io->context, &store->file);
     store->file_open = 0;
-    (void)io->remove(io->context, path);
+    (void)io->remove(io->context, store->path);
 
 fail:
     if (store->file_open) {

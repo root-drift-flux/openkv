@@ -44,6 +44,11 @@ typedef struct okv_io_ops {
     okv_status (*replace)(void *context, const char *from, const char *to);
     okv_status (*remove)(void *context, const char *path);
     okv_status (*sync_parent)(void *context, const char *path);
+    /*
+     * Returns a newly allocated absolute path for an existing file. The caller
+     * releases it with free(). Symbolic links are followed on POSIX.
+     */
+    okv_status (*resolve)(void *context, const char *path, char **out_path);
 } okv_io_ops;
 
 /* Returns the platform adapter for the current build. */

@@ -46,7 +46,10 @@ typedef struct openkv openkv;
  * OKV_SYNC_MANUAL. out_store must be non-NULL and is set to NULL on error.
  * Returns OKV_NOT_FOUND when the file is missing and creation is disabled.
  * Existing files are validated and replayed. A missing file is created with a
- * synced header when create_if_missing is 1.
+ * synced header when create_if_missing is 1. The path is resolved to an
+ * absolute path when the store is opened, following symbolic links on POSIX.
+ * Later operations, including compaction, use that resolved path, so changing
+ * the working directory after open does not affect the store.
  */
 okv_status okv_open(const char *path, const okv_options *options,
                     openkv **out_store);

@@ -301,6 +301,68 @@ static okv_status okv_win32_sync_parent(void *context, const char *path)
     return OKV_OK;
 }
 
+/*
+ * Makes the path absolute with GetFullPathNameW. Unlike POSIX realpath this
+ * does not resolve symbolic links or junctions.
+ */
+static okv_status okv_win32_resolve(void *context, const char *path,
+                                    char **out_path)
+{
+    wchar_t *wide;
+    wchar_t *full;
+    DWORD needed;
+    DWORD written;
+    int bytes;
+    char *utf8;
+
+    (void)context;
+    if (path == NULL || out_path == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    *out_path = NULL;
+    wide = okv_utf8_to_wide(path);
+    if (wide == NULL) {
+        return OKV_IO_ERROR;
+    }
+    needed = GetFullPathNameW(wide, 0, NULL, NULL);
+    if (needed == 0) {
+        free(wide);
+        return OKV_IO_ERROR;
+    }
+    full = malloc((size_t)needed * sizeof(wchar_t));
+    if (full == NULL) {
+        free(wide);
+        return OKV_OUT_OF_MEMORY;
+    }
+    written = GetFullPathNameW(wide, needed, full, NULL);
+    free(wide);
+    if (written == 0 || written >= needed || written > (DWORD)INT_MAX) {
+        free(full);
+        return OKV_IO_ERROR;
+    }
+    bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full,
+                                (int)written, NULL, 0, NULL, NULL);
+    if (bytes <= 0) {
+        free(full);
+        return OKV_IO_ERROR;
+    }
+    utf8 = malloc((size_t)bytes + 1);
+    if (utf8 == NULL) {
+        free(full);
+        return OKV_OUT_OF_MEMORY;
+    }
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, (int)written,
+                            utf8, bytes, NULL, NULL) != bytes) {
+        free(full);
+        free(utf8);
+        return OKV_IO_ERROR;
+    }
+    utf8[bytes] = '\0';
+    free(full);
+    *out_path = utf8;
+    return OKV_OK;
+}
+
 static const okv_io_ops okv_platform_win32_ops = {
     NULL,
     okv_win32_open,
@@ -313,6 +375,7 @@ static const okv_io_ops okv_platform_win32_ops = {
     okv_win32_replace,
     okv_win32_remove,
     okv_win32_sync_parent,
+    okv_win32_resolve,
 };
 
 const okv_io_ops *okv_platform_io_ops(void)

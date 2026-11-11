@@ -393,6 +393,33 @@ static okv_status mock_sync_parent(void *context, const char *path)
                                                             : OKV_OK;
 }
 
+/* The mock has no symbolic links, so resolution returns the same path. */
+static okv_status mock_resolve(void *context, const char *path, char **out_path)
+{
+    okv_mock_io *io = context;
+    size_t length;
+    char *copy;
+
+    if (io == NULL || !mock_path_fits(path) || out_path == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    *out_path = NULL;
+    if (mock_op_fails(io, OKV_MOCK_OP_RESOLVE, NULL)) {
+        return OKV_IO_ERROR;
+    }
+    if (mock_find(io, path) == SIZE_MAX) {
+        return OKV_IO_ERROR;
+    }
+    length = strlen(path);
+    copy = malloc(length + 1);
+    if (copy == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    memcpy(copy, path, length + 1);
+    *out_path = copy;
+    return OKV_OK;
+}
+
 void okv_mock_init(okv_mock_io *io)
 {
     memset(io, 0, sizeof(*io));
@@ -407,6 +434,7 @@ void okv_mock_init(okv_mock_io *io)
     io->ops.replace = mock_replace;
     io->ops.remove = mock_remove;
     io->ops.sync_parent = mock_sync_parent;
+    io->ops.resolve = mock_resolve;
 }
 
 void okv_mock_destroy(okv_mock_io *io)

@@ -3,6 +3,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #ifndef _FILE_OFFSET_BITS
 #define _FILE_OFFSET_BITS 64
 #endif
@@ -263,6 +266,24 @@ static okv_status okv_posix_sync_parent(void *context, const char *path)
     return (sync_result == 0 && close_result == 0) ? OKV_OK : OKV_IO_ERROR;
 }
 
+static okv_status okv_posix_resolve(void *context, const char *path,
+                                    char **out_path)
+{
+    char *resolved;
+
+    (void)context;
+    if (path == NULL || out_path == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    *out_path = NULL;
+    resolved = realpath(path, NULL);
+    if (resolved == NULL) {
+        return errno == ENOMEM ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
+    }
+    *out_path = resolved;
+    return OKV_OK;
+}
+
 static const okv_io_ops okv_platform_posix_ops = {
     NULL,
     okv_posix_open,
@@ -275,6 +296,7 @@ static const okv_io_ops okv_platform_posix_ops = {
     okv_posix_replace,
     okv_posix_remove,
     okv_posix_sync_parent,
+    okv_posix_resolve,
 };
 
 const okv_io_ops *okv_platform_io_ops(void)

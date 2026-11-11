@@ -2,7 +2,11 @@
  * Public API tests on real files. Only openkv.h is included. Files are created
  * in the directory given as the first argument (default ".") and removed before
  * and after each test. These tests run on Linux, macOS, and Windows in CI.
+ * POSIX-only tests are guarded by !defined(_WIN32).
  */
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -15,6 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 #include "openkv.h"
 
@@ -515,6 +525,150 @@ static void test_model_on_real_file(uint32_t seed)
     remove_test_files(path);
 }
 
+#if !defined(_WIN32)
+/* True when the file holds exactly the given bytes. */
+static int file_holds(const char *path, const char *data, size_t length)
+{
+    unsigned char buffer[64];
+    FILE *f = fopen(path, "rb");
+    size_t got;
+    int same;
+
+    if (f == NULL || length > sizeof(buffer)) {
+        if (f != NULL) {
+            fclose(f);
+        }
+        return 0;
+    }
+    got = fread(buffer, 1, sizeof(buffer), f);
+    fclose(f);
+    same = got == length && memcmp(buffer, data, length) == 0;
+    return same;
+}
+
+/*
+ * A relative store path is resolved when the store is opened. A chdir after
+ * open must not redirect compaction to a same-named file in the new directory.
+ */
+static void test_relative_path_after_chdir(void)
+{
+    static const char store_name[] = "okv-api-rel.kv";
+    static const char other_dir[] = "okv-api-rel-dir";
+    static const char other_file[] = "okv-api-rel-dir/okv-api-rel.kv";
+    static const char unrelated[] = "unrelated";
+    char saved[4096];
+    char key[32];
+    openkv *s;
+    okv_options create = default_options();
+    long before;
+
+    CHECK(getcwd(saved, sizeof(saved)) != NULL);
+    CHECK(chdir(test_dir) == 0);
+    remove_test_files(store_name);
+    (void)remove(other_file);
+    (void)rmdir(other_dir);
+    CHECK(mkdir(other_dir, 0700) == 0);
+    write_bytes(other_file, (const unsigned char *)unrelated,
+                sizeof(unrelated) - 1);
+
+    create.create_if_missing = 1;
+    s = open_ok(store_name, &create);
+    for (int i = 0; i < 40; i++) {
+        snprintf(key, sizeof(key), "rel-%03d", i);
+        CHECK(okv_put(s, key, i) == OKV_OK);
+    }
+    for (int i = 0; i < 20; i++) {
+        snprintf(key, sizeof(key), "rel-%03d", i);
+        CHECK(okv_remove(s, key) == OKV_OK);
+    }
+    CHECK(okv_sync(s) == OKV_OK);
+    before = file_size_of(store_name);
+
+    CHECK(chdir(other_dir) == 0);
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(chdir("..") == 0);
+
+    CHECK(file_holds(other_file, unrelated, sizeof(unrelated) - 1));
+    CHECK(file_size_of(store_name) < before);
+    CHECK(okv_size(s) == 20);
+    expect_value(s, "rel-039", 39);
+    CHECK(okv_put(s, "after-chdir", 5) == OKV_OK);
+    okv_close(s);
+
+    create.create_if_missing = 0;
+    s = open_ok(store_name, &create);
+    CHECK(okv_size(s) == 21);
+    expect_value(s, "after-chdir", 5);
+    okv_close(s);
+
+    remove_test_files(store_name);
+    (void)remove(other_file);
+    CHECK(rmdir(other_dir) == 0);
+    CHECK(chdir(saved) == 0);
+}
+
+/*
+ * Compacting through a symbolic link keeps the link and compacts the target.
+ */
+static void test_compaction_through_symlink(void)
+{
+    static const char target_name[] = "okv-api-symtarget.kv";
+    char target[512];
+    char link_path[512];
+    char key[32];
+    struct stat info;
+    char link_value[64];
+    ssize_t link_length;
+    openkv *s;
+    okv_options options = default_options();
+    long before;
+
+    make_path(target, sizeof(target), "symtarget");
+    make_path(link_path, sizeof(link_path), "symlink");
+    remove_test_files(target);
+    remove_test_files(link_path);
+    (void)remove(link_path);
+
+    options.create_if_missing = 1;
+    s = open_ok(target, &options);
+    for (int i = 0; i < 40; i++) {
+        snprintf(key, sizeof(key), "key-%03d", i);
+        CHECK(okv_put(s, key, i) == OKV_OK);
+    }
+    for (int i = 0; i < 20; i++) {
+        snprintf(key, sizeof(key), "key-%03d", i);
+        CHECK(okv_remove(s, key) == OKV_OK);
+    }
+    okv_close(s);
+    before = file_size_of(target);
+
+    CHECK(symlink(target_name, link_path) == 0);
+    options.create_if_missing = 0;
+    s = open_ok(link_path, &options);
+    CHECK(okv_size(s) == 20);
+    CHECK(okv_compact(s) == OKV_OK);
+
+    CHECK(lstat(link_path, &info) == 0 && S_ISLNK(info.st_mode));
+    link_length = readlink(link_path, link_value, sizeof(link_value) - 1);
+    CHECK(link_length == (ssize_t)(sizeof(target_name) - 1));
+    CHECK(memcmp(link_value, target_name, sizeof(target_name) - 1) == 0);
+    /* 20 live PUT records of 20 bytes each plus the 13-byte header. */
+    CHECK(file_size_of(target) == 13 + 20 * 20);
+    CHECK(file_size_of(target) < before);
+    CHECK(okv_put(s, "after-link", 3) == OKV_OK);
+    okv_close(s);
+
+    s = open_ok(target, &options);
+    CHECK(okv_size(s) == 21);
+    expect_value(s, "key-039", 39);
+    expect_value(s, "after-link", 3);
+    okv_close(s);
+
+    (void)remove(link_path);
+    remove_test_files(target);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc > 2) {
@@ -535,6 +689,10 @@ int main(int argc, char **argv)
     test_key_limits();
     test_model_on_real_file(UINT32_C(0x9e3779b9));
     test_model_on_real_file(UINT32_C(0x85ebca6b));
+#if !defined(_WIN32)
+    test_relative_path_after_chdir();
+    test_compaction_through_symlink();
+#endif
 
     printf("API tests passed (%d checks)\n", checks_run);
     return 0;

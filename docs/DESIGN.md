@@ -79,6 +79,20 @@ Open allocates everything it needs before creating a file. If the map or a
 buffer cannot be allocated, open returns `OKV_OUT_OF_MEMORY` and no file is
 left behind.
 
+### Path resolution
+
+After the file is opened, the store resolves its path to an absolute path and
+keeps that path for the rest of its life. The temporary file, the replace, the
+reopen, and the parent directory sync all use the resolved path.
+
+- On POSIX, `realpath` resolves the path, so a symbolic link is followed. The
+  store then compacts the link's target and leaves the link in place.
+- On Windows, `GetFullPathNameW` makes the path absolute. It does not resolve
+  symbolic links or junctions, so compacting through a link on Windows
+  replaces the link. This is not verified on Windows.
+- If resolution fails, open cleans up as it does for any other open failure.
+  A file that open just created is removed.
+
 ## Writes and rollback
 
 `okv_put` builds the record, updates the map, and then appends the record.
@@ -134,10 +148,10 @@ The core code talks to the file system only through `okv_io_ops` and an
 `okv_file` value type. Adapters are selected at build time.
 
 - `src/platform_posix.c` uses `open`, `pread`, `pwrite`, `fsync`, `ftruncate`,
-  `rename`, and `fstat`, with loops for `EINTR` and short transfers.
+  `rename`, `fstat`, and `realpath`, with loops for `EINTR` and short transfers.
 - `src/platform_win32.c` uses `CreateFileW`, overlapped reads and writes,
-  `FlushFileBuffers`, `SetEndOfFile`, and `MoveFileExW`. Paths are converted
-  from UTF-8 to UTF-16.
+  `FlushFileBuffers`, `SetEndOfFile`, `MoveFileExW`, and `GetFullPathNameW`.
+  Paths are converted from UTF-8 to UTF-16.
 - `src/mock_io.c` is an in-memory adapter used by the tests and the fuzzer. It
   supports fault injection per operation, partial writes, short reads, and
   Windows-style replace semantics that refuse to replace an open file.

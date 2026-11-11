@@ -21,6 +21,7 @@ typedef enum {
     OKV_MOCK_OP_REPLACE,
     OKV_MOCK_OP_REMOVE,
     OKV_MOCK_OP_SYNC_PARENT,
+    OKV_MOCK_OP_RESOLVE,
     OKV_MOCK_OP_COUNT
 } okv_mock_op;
 
