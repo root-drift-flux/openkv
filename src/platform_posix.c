@@ -28,11 +28,12 @@
 #error "openkv POSIX adapter requires a 64-bit signed off_t range"
 #endif
 
+/* Every descriptor is close-on-exec so child processes do not inherit it. */
 static int okv_posix_retry_open(const char *path, int flags, mode_t mode)
 {
     int fd;
     do {
-        fd = open(path, flags, mode);
+        fd = open(path, flags | O_CLOEXEC, mode);
     } while (fd < 0 && errno == EINTR);
     return fd;
 }

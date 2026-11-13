@@ -21,6 +21,7 @@
 #include <string.h>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -608,6 +609,70 @@ static void test_relative_path_after_chdir(void)
 }
 
 /*
+ * Finds the open descriptors that refer to the file at path, by device and
+ * inode. Sets *out_count to how many there are and *out_cloexec to 1 when every
+ * match has FD_CLOEXEC set. Returns 0 when path cannot be examined.
+ */
+static int find_store_descriptors(const char *path, int *out_count,
+                                  int *out_cloexec)
+{
+    struct stat target;
+    long limit = sysconf(_SC_OPEN_MAX);
+
+    *out_count = 0;
+    *out_cloexec = 1;
+    if (stat(path, &target) != 0) {
+        return 0;
+    }
+    if (limit < 0 || limit > 65536) {
+        limit = 65536;
+    }
+    for (int fd = 0; fd < (int)limit; fd++) {
+        struct stat info;
+        int flags;
+        if (fstat(fd, &info) != 0) {
+            continue;
+        }
+        if (info.st_dev != target.st_dev || info.st_ino != target.st_ino) {
+            continue;
+        }
+        flags = fcntl(fd, F_GETFD);
+        (*out_count)++;
+        if (flags < 0 || (flags & FD_CLOEXEC) == 0) {
+            *out_cloexec = 0;
+        }
+    }
+    return 1;
+}
+
+/* The store descriptor is close-on-exec after open and after compaction. */
+static void test_store_descriptor_cloexec(void)
+{
+    char path[512];
+    openkv *s;
+    okv_options options = default_options();
+    int count = 0;
+    int cloexec = 0;
+
+    make_path(path, sizeof(path), "cloexec");
+    remove_test_files(path);
+    options.create_if_missing = 1;
+    s = open_ok(path, &options);
+    CHECK(find_store_descriptors(path, &count, &cloexec));
+    CHECK(count == 1);
+    CHECK(cloexec == 1);
+
+    CHECK(okv_put(s, "fd", 1) == OKV_OK);
+    CHECK(okv_remove(s, "fd") == OKV_OK);
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(find_store_descriptors(path, &count, &cloexec));
+    CHECK(count == 1);
+    CHECK(cloexec == 1);
+    okv_close(s);
+    remove_test_files(path);
+}
+
+/*
  * A leftover <path>.tmp is replaced. A leftover symbolic link at that name is
  * removed as a link, and the file it points to is not touched.
  */
@@ -750,6 +815,7 @@ int main(int argc, char **argv)
     test_relative_path_after_chdir();
     test_compaction_through_symlink();
     test_compaction_reserved_temp_name();
+    test_store_descriptor_cloexec();
 #endif
 
     printf("API tests passed (%d checks)\n", checks_run);

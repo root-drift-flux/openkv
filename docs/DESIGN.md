@@ -153,6 +153,8 @@ Failure handling:
 The core code talks to the file system only through `okv_io_ops` and an
 `okv_file` value type. Adapters are selected at build time.
 
+- Every POSIX `open` sets `O_CLOEXEC`, so child processes do not inherit the
+  store's descriptor.
 - `src/platform_posix.c` uses `open`, `pread`, `pwrite`, `fsync`, `ftruncate`,
   `rename`, `fstat`, and `realpath`, with loops for `EINTR` and short transfers.
 - `src/platform_win32.c` uses `CreateFileW`, overlapped reads and writes,
