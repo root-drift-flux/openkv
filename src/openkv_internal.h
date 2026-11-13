@@ -22,6 +22,16 @@ typedef struct okv_file {
     intptr_t native;
 } okv_file;
 
+/*
+ * Permission bits and ownership of a file. mode holds only the rwx bits, 0 to
+ * 0777. Adapters without POSIX ownership report zero and ignore the values.
+ */
+typedef struct okv_attributes {
+    uint32_t mode;
+    uint64_t uid;
+    uint64_t gid;
+} okv_attributes;
+
 typedef enum {
     OKV_OPEN_EXISTING = 0,  /* Missing file -> OKV_NOT_FOUND. */
     OKV_OPEN_OR_CREATE = 1, /* Open or create; out_created reports creation. */
@@ -51,6 +61,16 @@ typedef struct okv_io_ops {
      * releases it with free(). Symbolic links are followed on POSIX.
      */
     okv_status (*resolve)(void *context, const char *path, char **out_path);
+    /* Reads the permission bits, owner, and group of an open file. */
+    okv_status (*get_attributes)(void *context, okv_file *file,
+                                 okv_attributes *out_attributes);
+    /*
+     * Applies attributes to an open file. Owner and group are restored where
+     * the platform allows it. If they cannot be, no access is granted that
+     * the original file did not already grant.
+     */
+    okv_status (*set_attributes)(void *context, okv_file *file,
+                                 const okv_attributes *attributes);
 } okv_io_ops;
 
 /* Returns the platform adapter for the current build. */

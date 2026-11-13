@@ -63,7 +63,7 @@ static okv_status okv_posix_open(void *context, const char *path,
             return OKV_IO_ERROR;
         }
         fd = okv_posix_retry_open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW,
-                                  0666);
+                                  0600);
         if (fd < 0) {
             return OKV_IO_ERROR;
         }
@@ -272,6 +272,59 @@ static okv_status okv_posix_sync_parent(void *context, const char *path)
     return (sync_result == 0 && close_result == 0) ? OKV_OK : OKV_IO_ERROR;
 }
 
+static okv_status okv_posix_get_attributes(void *context, okv_file *file,
+                                           okv_attributes *out_attributes)
+{
+    struct stat info;
+    int result;
+
+    (void)context;
+    if (file == NULL || out_attributes == NULL || file->native < 0) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    do {
+        result = fstat((int)file->native, &info);
+    } while (result != 0 && errno == EINTR);
+    if (result != 0) {
+        return OKV_IO_ERROR;
+    }
+    out_attributes->mode = (uint32_t)(info.st_mode & 0777);
+    out_attributes->uid = (uint64_t)info.st_uid;
+    out_attributes->gid = (uint64_t)info.st_gid;
+    return OKV_OK;
+}
+
+static okv_status okv_posix_set_attributes(void *context, okv_file *file,
+                                           const okv_attributes *attributes)
+{
+    struct stat info;
+    mode_t mode;
+    int fd;
+
+    (void)context;
+    if (file == NULL || attributes == NULL || file->native < 0 ||
+        attributes->mode > 0777u) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    fd = (int)file->native;
+    if (fstat(fd, &info) != 0) {
+        return OKV_IO_ERROR;
+    }
+    mode = (mode_t)attributes->mode;
+    if (fchown(fd, (uid_t)attributes->uid, (gid_t)attributes->gid) != 0 &&
+        ((uint64_t)info.st_uid != attributes->uid ||
+         (uint64_t)info.st_gid != attributes->gid)) {
+        /*
+         * The owner or group cannot be restored, so the file is now in a class
+         * the original did not have. Keep only the bits that all three classes
+         * share, so no user gains access the original did not grant.
+         */
+        mode_t shared = (mode >> 6) & (mode >> 3) & mode & 07u;
+        mode = (mode_t)((shared << 6) | (shared << 3) | shared);
+    }
+    return fchmod(fd, mode) == 0 ? OKV_OK : OKV_IO_ERROR;
+}
+
 static okv_status okv_posix_resolve(void *context, const char *path,
                                     char **out_path)
 {
@@ -303,6 +356,8 @@ static const okv_io_ops okv_platform_posix_ops = {
     okv_posix_remove,
     okv_posix_sync_parent,
     okv_posix_resolve,
+    okv_posix_get_attributes,
+    okv_posix_set_attributes,
 };
 
 const okv_io_ops *okv_platform_io_ops(void)

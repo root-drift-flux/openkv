@@ -673,6 +673,48 @@ static void test_store_descriptor_cloexec(void)
 }
 
 /*
+ * The compacted file keeps the store's permission bits, even under a umask that
+ * would otherwise give new files 0644.
+ */
+static void test_permissions_kept_by_compaction(void)
+{
+    static const mode_t modes[2] = { 0600, 0640 };
+    char path[512];
+    openkv *s;
+    okv_options options = default_options();
+    struct stat info;
+    mode_t old_umask;
+
+    old_umask = umask(022);
+    make_path(path, sizeof(path), "perm");
+    for (size_t i = 0; i < 2; i++) {
+        remove_test_files(path);
+        options.create_if_missing = 1;
+        s = open_ok(path, &options);
+        for (int k = 0; k < 5; k++) {
+            char key[16];
+            snprintf(key, sizeof(key), "p-%d", k);
+            CHECK(okv_put(s, key, k) == OKV_OK);
+        }
+        CHECK(okv_remove(s, "p-0") == OKV_OK);
+        okv_close(s);
+
+        CHECK(chmod(path, modes[i]) == 0);
+        options.create_if_missing = 0;
+        s = open_ok(path, &options);
+        CHECK(okv_compact(s) == OKV_OK);
+        CHECK(stat(path, &info) == 0);
+        CHECK((info.st_mode & 0777) == modes[i]);
+        CHECK(info.st_uid == geteuid());
+        expect_value(s, "p-4", 4);
+        expect_absent(s, "p-0");
+        okv_close(s);
+    }
+    (void)umask(old_umask);
+    remove_test_files(path);
+}
+
+/*
  * A leftover <path>.tmp is replaced. A leftover symbolic link at that name is
  * removed as a link, and the file it points to is not touched.
  */
@@ -816,6 +858,7 @@ int main(int argc, char **argv)
     test_compaction_through_symlink();
     test_compaction_reserved_temp_name();
     test_store_descriptor_cloexec();
+    test_permissions_kept_by_compaction();
 #endif
 
     printf("API tests passed (%d checks)\n", checks_run);

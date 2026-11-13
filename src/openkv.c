@@ -727,6 +727,7 @@ okv_status okv_compact(openkv *store)
     compact_context ctx;
     unsigned char header[OKV_HEADER_SIZE];
     uint64_t compacted_size = 0;
+    okv_attributes attributes;
 
     if (store == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -747,6 +748,13 @@ okv_status okv_compact(openkv *store)
     memcpy(temp_path, store->path, path_len);
     memcpy(temp_path + path_len, OKV_TMP_SUFFIX, OKV_TMP_SUFFIX_LENGTH + 1);
 
+    /* Read the store's mode first, so a failure here creates no temp file. */
+    status = io->get_attributes(io->context, &store->file, &attributes);
+    if (status != OKV_OK) {
+        OKV_FREE(temp_path);
+        return OKV_IO_ERROR;
+    }
+
     status = io->open(io->context, temp_path, OKV_OPEN_TRUNCATE, &temp_file,
                       &created);
     if (status != OKV_OK) {
@@ -755,6 +763,13 @@ okv_status okv_compact(openkv *store)
         return OKV_IO_ERROR;
     }
     temp_open = 1;
+
+    /* Applied before any byte is written, so the temp file is never looser. */
+    status = io->set_attributes(io->context, &temp_file, &attributes);
+    if (status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort_temp;
+    }
 
     okv_encode_header(header);
     status =

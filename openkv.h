@@ -91,6 +91,10 @@ okv_status okv_sync(openkv *store);
  * entries. On failure before replacement, the original file and map remain
  * intact and the temporary file is removed when possible.
  *
+ * The compacted file keeps the store's permission bits. On POSIX it also keeps
+ * the owner and group where the platform allows; on Windows the file gets the
+ * ACL it inherits from its directory instead.
+ *
  * The temporary file is <path>.tmp, and the store reserves that name. Any entry
  * already at that name, including a symbolic link, is deleted before the new
  * temporary file is created exclusively. A symbolic link is removed, and its

@@ -3,6 +3,10 @@
 
 #include "mock_io.h"
 
+#define OKV_MOCK_NEW_MODE 0644u
+#define OKV_MOCK_TEMP_MODE 0600u
+#define OKV_MOCK_OWNER 1000u
+
 static int mock_path_fits(const char *path)
 {
     return path != NULL && strlen(path) < (size_t)OKV_MOCK_MAX_PATH;
@@ -164,11 +168,17 @@ static okv_status mock_open(void *context, const char *path, okv_open_mode mode,
         memset(&io->files[index], 0, sizeof(io->files[index]));
         io->files[index].used = 1;
         memcpy(io->files[index].path, path, strlen(path) + 1);
+        io->files[index].mode =
+            mode == OKV_OPEN_TRUNCATE ? OKV_MOCK_TEMP_MODE : OKV_MOCK_NEW_MODE;
+        io->files[index].uid = OKV_MOCK_OWNER;
+        io->files[index].gid = OKV_MOCK_OWNER;
         created = mode == OKV_OPEN_OR_CREATE;
     } else if (mode == OKV_OPEN_TRUNCATE) {
+        /* Like unlink and create: the new file starts at the temp file mode. */
         if (!mock_resize(&io->files[index], 0)) {
             return OKV_IO_ERROR;
         }
+        io->files[index].mode = OKV_MOCK_TEMP_MODE;
     }
 
     io->files[index].open_count++;
@@ -354,6 +364,9 @@ static okv_status mock_replace(void *context, const char *from, const char *to)
     target->data = source->data;
     target->size = source->size;
     target->capacity = source->capacity;
+    target->mode = source->mode;
+    target->uid = source->uid;
+    target->gid = source->gid;
     source->data = NULL;
     source->size = 0;
     source->capacity = 0;
@@ -391,6 +404,51 @@ static okv_status mock_sync_parent(void *context, const char *path)
     }
     return mock_op_fails(io, OKV_MOCK_OP_SYNC_PARENT, NULL) ? OKV_IO_ERROR
                                                             : OKV_OK;
+}
+
+static okv_status mock_get_attributes(void *context, okv_file *file,
+                                      okv_attributes *out_attributes)
+{
+    okv_mock_io *io = context;
+    okv_mock_entry *entry;
+
+    if (io == NULL || file == NULL || out_attributes == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (mock_op_fails(io, OKV_MOCK_OP_GET_ATTRIBUTES, NULL)) {
+        return OKV_IO_ERROR;
+    }
+    entry = mock_entry(io, file);
+    if (entry == NULL) {
+        return OKV_IO_ERROR;
+    }
+    out_attributes->mode = entry->mode;
+    out_attributes->uid = entry->uid;
+    out_attributes->gid = entry->gid;
+    return OKV_OK;
+}
+
+static okv_status mock_set_attributes(void *context, okv_file *file,
+                                      const okv_attributes *attributes)
+{
+    okv_mock_io *io = context;
+    okv_mock_entry *entry;
+
+    if (io == NULL || file == NULL || attributes == NULL ||
+        attributes->mode > 0777u) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (mock_op_fails(io, OKV_MOCK_OP_SET_ATTRIBUTES, NULL)) {
+        return OKV_IO_ERROR;
+    }
+    entry = mock_entry(io, file);
+    if (entry == NULL) {
+        return OKV_IO_ERROR;
+    }
+    entry->mode = attributes->mode;
+    entry->uid = attributes->uid;
+    entry->gid = attributes->gid;
+    return OKV_OK;
 }
 
 /* The mock has no symbolic links, so resolution returns the same path. */
@@ -435,6 +493,8 @@ void okv_mock_init(okv_mock_io *io)
     io->ops.remove = mock_remove;
     io->ops.sync_parent = mock_sync_parent;
     io->ops.resolve = mock_resolve;
+    io->ops.get_attributes = mock_get_attributes;
+    io->ops.set_attributes = mock_set_attributes;
 }
 
 void okv_mock_destroy(okv_mock_io *io)
@@ -479,6 +539,9 @@ int okv_mock_set_file(okv_mock_io *io, const char *path,
         free(entry->data);
     } else {
         entry->open_count = 0;
+        entry->mode = OKV_MOCK_NEW_MODE;
+        entry->uid = OKV_MOCK_OWNER;
+        entry->gid = OKV_MOCK_OWNER;
     }
     entry->used = 1;
     memcpy(entry->path, path, strlen(path) + 1);
@@ -524,6 +587,37 @@ size_t okv_mock_file_count(const okv_mock_io *io)
         }
     }
     return count;
+}
+
+int okv_mock_get_mode(const okv_mock_io *io, const char *path,
+                      uint32_t *out_mode)
+{
+    size_t index;
+
+    if (io == NULL || path == NULL || out_mode == NULL) {
+        return 0;
+    }
+    index = mock_find(io, path);
+    if (index == SIZE_MAX) {
+        return 0;
+    }
+    *out_mode = io->files[index].mode;
+    return 1;
+}
+
+int okv_mock_set_mode(okv_mock_io *io, const char *path, uint32_t mode)
+{
+    size_t index;
+
+    if (io == NULL || path == NULL || mode > 0777u) {
+        return 0;
+    }
+    index = mock_find(io, path);
+    if (index == SIZE_MAX) {
+        return 0;
+    }
+    io->files[index].mode = mode;
+    return 1;
 }
 
 unsigned okv_mock_open_count(const okv_mock_io *io, const char *path)

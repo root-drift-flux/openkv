@@ -126,6 +126,29 @@ reopen, and the parent directory sync all use the resolved path.
    `rename` on POSIX).
 4. Reopen the store at the path.
 
+### Permissions and ownership
+
+Compaction must not change who can read or write the store.
+
+- The store's permission bits and owner are read before the temporary file is
+  created. If that read fails, compaction fails and no temporary file exists.
+- On POSIX, the temporary file is created exclusively with mode 0600. Its owner
+  and group are then set to the store's (`fchown`), and its mode is set to the
+  store's rwx bits (`fchmod`). Both happen before any byte is written, so the
+  file is never more permissive than the store while it is being written.
+- Setuid, setgid, and sticky bits are not copied.
+- If the owner or group cannot be restored (a user who is not root changing to
+  an owner or group they do not belong to), the mode is reduced to the bits that
+  owner, group, and other all share. No user gains access that the original did
+  not grant, but the owner may lose some access. This path is not covered by
+  the tests here, because the test account cannot create that situation.
+- If applying the attributes fails, compaction fails, the temporary file is
+  removed, and the original is kept.
+- On Windows, ACLs are not copied. The attribute read reports zero and the apply
+  does nothing. The compacted file gets the ACL it inherits from its directory,
+  so a custom ACL on the store is lost after compaction. This is not verified on
+  Windows.
+
 Failure handling:
 
 - Failure before the store handle is closed (writing, syncing, or closing the

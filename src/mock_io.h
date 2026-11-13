@@ -22,6 +22,8 @@ typedef enum {
     OKV_MOCK_OP_REMOVE,
     OKV_MOCK_OP_SYNC_PARENT,
     OKV_MOCK_OP_RESOLVE,
+    OKV_MOCK_OP_GET_ATTRIBUTES,
+    OKV_MOCK_OP_SET_ATTRIBUTES,
     OKV_MOCK_OP_COUNT
 } okv_mock_op;
 
@@ -32,6 +34,9 @@ typedef struct {
     size_t size;
     size_t capacity;
     unsigned open_count;
+    uint32_t mode;
+    uint64_t uid;
+    uint64_t gid;
 } okv_mock_entry;
 
 /*
@@ -62,6 +67,10 @@ int okv_mock_get_file(const okv_mock_io *io, const char *path,
 int okv_mock_file_exists(const okv_mock_io *io, const char *path);
 size_t okv_mock_file_count(const okv_mock_io *io);
 unsigned okv_mock_open_count(const okv_mock_io *io, const char *path);
+/* Mode bits of a mock file: new files get 0644, temp files start at 0600. */
+int okv_mock_get_mode(const okv_mock_io *io, const char *path,
+                      uint32_t *out_mode);
+int okv_mock_set_mode(okv_mock_io *io, const char *path, uint32_t mode);
 
 /*
  * Arms a failure for the call_number-th call (1-based) of op after the last

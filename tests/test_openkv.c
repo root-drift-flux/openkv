@@ -1213,6 +1213,53 @@ static void test_compact_basic(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * Failing the read or the apply of attributes stops compaction before the
+ * original is touched. The store keeps its mode after a successful compaction.
+ */
+static void test_attribute_faults(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes original;
+    uint32_t mode = 0;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    CHECK(okv_mock_set_mode(&io, MP, 0640));
+
+    /* Reading the mode fails: no temp file is created. */
+    original = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_GET_ATTRIBUTES, 1, 0, 1);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_GET_ATTRIBUTES));
+    okv_mock_clear_failures(&io);
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    expect_same_bytes(&io, MP, original);
+    free_bytes(original);
+    verify_store(s, &m);
+
+    /* Applying the mode fails: the temp file is removed, the original stays. */
+    original = snapshot(&io, MP);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SET_ATTRIBUTES, 1, 0, 1);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_SET_ATTRIBUTES));
+    okv_mock_clear_failures(&io);
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    expect_same_bytes(&io, MP, original);
+    free_bytes(original);
+    verify_store(s, &m);
+    CHECK(okv_mock_get_mode(&io, MP, &mode) && mode == 0640);
+
+    /* Without faults the compacted file has the store's mode. */
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(okv_mock_get_mode(&io, MP, &mode) && mode == 0640);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /* A leftover temporary file from an earlier compaction is replaced. */
 static void test_compact_leftover_temp(void)
 {
@@ -1243,9 +1290,11 @@ static void test_compact_leftover_temp(void)
 static void test_compact_fault_sweep(void)
 {
     static const okv_mock_op ops[] = {
-        OKV_MOCK_OP_OPEN,     OKV_MOCK_OP_WRITE,   OKV_MOCK_OP_SYNC,
-        OKV_MOCK_OP_CLOSE,    OKV_MOCK_OP_REPLACE, OKV_MOCK_OP_SYNC_PARENT,
-        OKV_MOCK_OP_TRUNCATE,
+        OKV_MOCK_OP_OPEN,           OKV_MOCK_OP_WRITE,
+        OKV_MOCK_OP_SYNC,           OKV_MOCK_OP_CLOSE,
+        OKV_MOCK_OP_REPLACE,        OKV_MOCK_OP_SYNC_PARENT,
+        OKV_MOCK_OP_TRUNCATE,       OKV_MOCK_OP_GET_ATTRIBUTES,
+        OKV_MOCK_OP_SET_ATTRIBUTES,
     };
     for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
         for (unsigned long n = 1; n < 64; n++) {
@@ -1421,6 +1470,7 @@ int main(int argc, char **argv)
     test_allocation_sweeps();
     test_compact_basic();
     test_compact_leftover_temp();
+    test_attribute_faults();
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
     test_random_model(UINT32_C(0x6d2b79f5));

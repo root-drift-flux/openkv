@@ -365,6 +365,33 @@ static okv_status okv_win32_resolve(void *context, const char *path,
     return OKV_OK;
 }
 
+/*
+ * Windows ACLs are not copied. The compacted file gets the ACL it inherits from
+ * its directory. Reads report zero and applies do nothing.
+ */
+static okv_status okv_win32_get_attributes(void *context, okv_file *file,
+                                           okv_attributes *out_attributes)
+{
+    (void)context;
+    if (file == NULL || out_attributes == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    out_attributes->mode = 0;
+    out_attributes->uid = 0;
+    out_attributes->gid = 0;
+    return OKV_OK;
+}
+
+static okv_status okv_win32_set_attributes(void *context, okv_file *file,
+                                           const okv_attributes *attributes)
+{
+    (void)context;
+    if (file == NULL || attributes == NULL) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    return OKV_OK;
+}
+
 static const okv_io_ops okv_platform_win32_ops = {
     NULL,
     okv_win32_open,
@@ -378,6 +405,8 @@ static const okv_io_ops okv_platform_win32_ops = {
     okv_win32_remove,
     okv_win32_sync_parent,
     okv_win32_resolve,
+    okv_win32_get_attributes,
+    okv_win32_set_attributes,
 };
 
 const okv_io_ops *okv_platform_io_ops(void)
