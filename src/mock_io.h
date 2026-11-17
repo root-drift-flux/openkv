@@ -8,6 +8,7 @@
 
 #define OKV_MOCK_MAX_PATH 256u
 #define OKV_MOCK_MAX_FILES 8u
+#define OKV_MOCK_LOG_MAX 128u
 
 /* Operations that can be made to fail deterministically. */
 typedef enum {
@@ -26,6 +27,14 @@ typedef enum {
     OKV_MOCK_OP_SET_ATTRIBUTES,
     OKV_MOCK_OP_COUNT
 } okv_mock_op;
+
+/* One adapter call in the ordered log. target is used by replace only. */
+typedef struct {
+    okv_mock_op op;
+    char path[OKV_MOCK_MAX_PATH];
+    char target[OKV_MOCK_MAX_PATH];
+    int failed;
+} okv_mock_log_entry;
 
 typedef struct {
     int used;
@@ -54,6 +63,10 @@ typedef struct okv_mock_io {
     int fail_once[OKV_MOCK_OP_COUNT];
     int fired[OKV_MOCK_OP_COUNT];
     size_t max_read_chunk;
+    int log_enabled;
+    int log_overflow;
+    size_t log_count;
+    okv_mock_log_entry log[OKV_MOCK_LOG_MAX];
 } okv_mock_io;
 
 void okv_mock_init(okv_mock_io *io);
@@ -85,5 +98,14 @@ int okv_mock_fired(const okv_mock_io *io, okv_mock_op op);
 void okv_mock_reset_counts(okv_mock_io *io);
 unsigned long okv_mock_call_count(const okv_mock_io *io, okv_mock_op op);
 void okv_mock_set_max_read_chunk(okv_mock_io *io, size_t chunk);
+
+/*
+ * Ordered log of adapter calls. Logging starts empty and stops recording when
+ * OKV_MOCK_LOG_MAX calls have been made; okv_mock_log_overflowed reports that.
+ */
+void okv_mock_log_start(okv_mock_io *io);
+size_t okv_mock_log_count(const okv_mock_io *io);
+const okv_mock_log_entry *okv_mock_log_at(const okv_mock_io *io, size_t index);
+int okv_mock_log_overflowed(const okv_mock_io *io);
 
 #endif

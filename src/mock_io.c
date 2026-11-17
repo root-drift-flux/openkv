@@ -49,7 +49,58 @@ static void mock_entry_reset(okv_mock_entry *entry)
 }
 
 /* Returns 1 when the injected failure fires for this call. */
-static int mock_op_fails(okv_mock_io *io, okv_mock_op op, size_t *out_partial)
+static void mock_copy_name(char *out, const char *name)
+{
+    size_t length = name != NULL ? strlen(name) : 0;
+    if (length >= OKV_MOCK_MAX_PATH) {
+        length = OKV_MOCK_MAX_PATH - 1;
+    }
+    if (length > 0) {
+        memcpy(out, name, length);
+    }
+    out[length] = '\0';
+}
+
+/* Records one call in the ordered log when logging is on. */
+static void mock_log(okv_mock_io *io, okv_mock_op op, const char *path,
+                     const char *target, int failed)
+{
+    okv_mock_log_entry *entry;
+
+    if (!io->log_enabled) {
+        return;
+    }
+    if (io->log_count >= OKV_MOCK_LOG_MAX) {
+        io->log_overflow = 1;
+        return;
+    }
+    entry = &io->log[io->log_count];
+    io->log_count++;
+    entry->op = op;
+    entry->failed = failed;
+    mock_copy_name(entry->path, path);
+    mock_copy_name(entry->target, target);
+}
+
+/* Name of the file behind an open handle, or "" when the handle is invalid. */
+static const char *mock_file_name(okv_mock_io *io, const okv_file *file)
+{
+    okv_mock_entry *entry = mock_entry(io, file);
+    return entry != NULL ? entry->path : "";
+}
+
+static int mock_fires(okv_mock_io *io, okv_mock_op op, size_t *out_partial);
+
+/* Returns 1 when the injected failure fires for this call. Logs the call. */
+static int mock_op_fails(okv_mock_io *io, okv_mock_op op, const char *path,
+                         const char *target, size_t *out_partial)
+{
+    int fails = mock_fires(io, op, out_partial);
+    mock_log(io, op, path, target, fails);
+    return fails;
+}
+
+static int mock_fires(okv_mock_io *io, okv_mock_op op, size_t *out_partial)
 {
     io->op_counts[op]++;
     if (!io->fail_armed[op]) {
@@ -152,7 +203,7 @@ static okv_status mock_open(void *context, const char *path, okv_open_mode mode,
     }
     out_file->native = -1;
     *out_created = 0;
-    if (mock_op_fails(io, OKV_MOCK_OP_OPEN, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_OPEN, path, NULL, NULL)) {
         return OKV_IO_ERROR;
     }
 
@@ -196,7 +247,8 @@ static okv_status mock_close(void *context, okv_file *file)
     if (io == NULL || file == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    failed = mock_op_fails(io, OKV_MOCK_OP_CLOSE, NULL);
+    failed = mock_op_fails(io, OKV_MOCK_OP_CLOSE, mock_file_name(io, file),
+                           NULL, NULL);
     entry = mock_entry(io, file);
     if (entry != NULL && entry->open_count > 0) {
         entry->open_count--;
@@ -218,7 +270,8 @@ static okv_status mock_read_at(void *context, okv_file *file, uint64_t offset,
         return OKV_INVALID_ARGUMENT;
     }
     *out_read = 0;
-    if (mock_op_fails(io, OKV_MOCK_OP_READ, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_READ, mock_file_name(io, file), NULL,
+                      NULL)) {
         return OKV_IO_ERROR;
     }
     entry = mock_entry(io, file);
@@ -252,7 +305,8 @@ static okv_status mock_write_all_at(void *context, okv_file *file,
         return OKV_INVALID_ARGUMENT;
     }
     entry = mock_entry(io, file);
-    if (mock_op_fails(io, OKV_MOCK_OP_WRITE, &partial)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_WRITE, mock_file_name(io, file), NULL,
+                      &partial)) {
         if (entry != NULL && partial > 0) {
             if (partial > length) {
                 partial = length;
@@ -275,7 +329,8 @@ static okv_status mock_sync(void *context, okv_file *file)
     if (io == NULL || file == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_SYNC, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_SYNC, mock_file_name(io, file), NULL,
+                      NULL)) {
         return OKV_IO_ERROR;
     }
     return mock_entry(io, file) != NULL ? OKV_OK : OKV_IO_ERROR;
@@ -289,7 +344,8 @@ static okv_status mock_truncate(void *context, okv_file *file, uint64_t length)
     if (io == NULL || file == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_TRUNCATE, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_TRUNCATE, mock_file_name(io, file), NULL,
+                      NULL)) {
         return OKV_IO_ERROR;
     }
     entry = mock_entry(io, file);
@@ -307,7 +363,8 @@ static okv_status mock_size(void *context, okv_file *file, uint64_t *out_size)
     if (io == NULL || file == NULL || out_size == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_SIZE, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_SIZE, mock_file_name(io, file), NULL,
+                      NULL)) {
         return OKV_IO_ERROR;
     }
     entry = mock_entry(io, file);
@@ -329,7 +386,7 @@ static okv_status mock_replace(void *context, const char *from, const char *to)
     if (io == NULL || !mock_path_fits(from) || !mock_path_fits(to)) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_REPLACE, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_REPLACE, from, to, NULL)) {
         return OKV_IO_ERROR;
     }
     from_index = mock_find(io, from);
@@ -384,7 +441,7 @@ static okv_status mock_remove(void *context, const char *path)
     if (io == NULL || !mock_path_fits(path)) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_REMOVE, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_REMOVE, path, NULL, NULL)) {
         return OKV_IO_ERROR;
     }
     index = mock_find(io, path);
@@ -402,8 +459,9 @@ static okv_status mock_sync_parent(void *context, const char *path)
     if (io == NULL || path == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    return mock_op_fails(io, OKV_MOCK_OP_SYNC_PARENT, NULL) ? OKV_IO_ERROR
-                                                            : OKV_OK;
+    return mock_op_fails(io, OKV_MOCK_OP_SYNC_PARENT, path, NULL, NULL)
+               ? OKV_IO_ERROR
+               : OKV_OK;
 }
 
 static okv_status mock_get_attributes(void *context, okv_file *file,
@@ -415,7 +473,8 @@ static okv_status mock_get_attributes(void *context, okv_file *file,
     if (io == NULL || file == NULL || out_attributes == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_GET_ATTRIBUTES, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_GET_ATTRIBUTES, mock_file_name(io, file),
+                      NULL, NULL)) {
         return OKV_IO_ERROR;
     }
     entry = mock_entry(io, file);
@@ -438,7 +497,8 @@ static okv_status mock_set_attributes(void *context, okv_file *file,
         attributes->mode > 0777u) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (mock_op_fails(io, OKV_MOCK_OP_SET_ATTRIBUTES, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_SET_ATTRIBUTES, mock_file_name(io, file),
+                      NULL, NULL)) {
         return OKV_IO_ERROR;
     }
     entry = mock_entry(io, file);
@@ -462,7 +522,7 @@ static okv_status mock_resolve(void *context, const char *path, char **out_path)
         return OKV_INVALID_ARGUMENT;
     }
     *out_path = NULL;
-    if (mock_op_fails(io, OKV_MOCK_OP_RESOLVE, NULL)) {
+    if (mock_op_fails(io, OKV_MOCK_OP_RESOLVE, path, NULL, NULL)) {
         return OKV_IO_ERROR;
     }
     if (mock_find(io, path) == SIZE_MAX) {
@@ -652,7 +712,30 @@ void okv_mock_clear_failures(okv_mock_io *io)
     }
 }
 
+void okv_mock_log_start(okv_mock_io *io)
+{
+    io->log_enabled = 1;
+    io->log_count = 0;
+    io->log_overflow = 0;
+}
+
+size_t okv_mock_log_count(const okv_mock_io *io)
+{
+    return io->log_count;
+}
+
+const okv_mock_log_entry *okv_mock_log_at(const okv_mock_io *io, size_t index)
+{
+    return index < io->log_count ? &io->log[index] : NULL;
+}
+
+int okv_mock_log_overflowed(const okv_mock_io *io)
+{
+    return io->log_overflow;
+}
+
 int okv_mock_fired(const okv_mock_io *io, okv_mock_op op)
+
 {
     return io->fired[op];
 }

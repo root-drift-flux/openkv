@@ -1260,7 +1260,76 @@ static void test_attribute_faults(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * Index of the last log entry for op on path, or -1. A NULL target matches any
+ * target.
+ */
+static long log_last(const okv_mock_io *io, okv_mock_op op, const char *path,
+                     const char *target)
+{
+    size_t n = okv_mock_log_count(io);
+    long found = -1;
+    for (size_t i = 0; i < n; i++) {
+        const okv_mock_log_entry *e = okv_mock_log_at(io, i);
+        if (e->op == op && strcmp(e->path, path) == 0 &&
+            (target == NULL || strcmp(e->target, target) == 0)) {
+            found = (long)i;
+        }
+    }
+    return found;
+}
+
+/*
+ * Index of the first log entry after index after for op on path, or -1. A NULL
+ * target matches any target.
+ */
+static long log_first_after(const okv_mock_io *io, okv_mock_op op,
+                            const char *path, const char *target, long after)
+{
+    size_t n = okv_mock_log_count(io);
+    for (size_t i = 0; i < n; i++) {
+        const okv_mock_log_entry *e = okv_mock_log_at(io, i);
+        if ((long)i > after && e->op == op && strcmp(e->path, path) == 0 &&
+            (target == NULL || strcmp(e->target, target) == 0)) {
+            return (long)i;
+        }
+    }
+    return -1;
+}
+
+/*
+ * The temporary file is synced after its last write and before it replaces the
+ * store. Checked on the call log, so a skipped sync cannot pass silently.
+ */
+static void test_compact_temp_sync_order(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    long last_write;
+    long sync;
+    long replace;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    okv_mock_log_start(&io);
+    CHECK(okv_compact(s) == OKV_OK);
+    CHECK(!okv_mock_log_overflowed(&io));
+
+    last_write = log_last(&io, OKV_MOCK_OP_WRITE, MP ".tmp", NULL);
+    replace = log_first_after(&io, OKV_MOCK_OP_REPLACE, MP ".tmp", MP, -1);
+    CHECK(last_write >= 0);
+    CHECK(replace > last_write);
+    sync = log_first_after(&io, OKV_MOCK_OP_SYNC, MP ".tmp", NULL, last_write);
+    CHECK(sync > last_write);
+    CHECK(sync < replace);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /* A leftover temporary file from an earlier compaction is replaced. */
+
 static void test_compact_leftover_temp(void)
 {
     static const unsigned char junk[] = "stale temp bytes";
@@ -1471,6 +1540,8 @@ int main(int argc, char **argv)
     test_compact_basic();
     test_compact_leftover_temp();
     test_attribute_faults();
+    test_compact_temp_sync_order();
+
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
     test_random_model(UINT32_C(0x6d2b79f5));
