@@ -37,6 +37,10 @@ typedef struct {
  * Opaque persistent string-to-int store. A store owns its file handle, its
  * in-memory map, and its copied path. A store is not thread-safe; callers must
  * provide external synchronization when sharing it between threads.
+ *
+ * There is no file lock. Two stores open on the same file, in one process or
+ * several, overwrite each other's records, and a put that returned OKV_OK can
+ * be lost. Open each file with one store at a time.
  */
 typedef struct openkv openkv;
 
@@ -46,7 +50,8 @@ typedef struct openkv openkv;
  * OKV_SYNC_MANUAL. out_store must be non-NULL and is set to NULL on error.
  * Returns OKV_NOT_FOUND when the file is missing and creation is disabled.
  * Existing files are validated and replayed. A missing file is created with a
- * synced header when create_if_missing is 1. The path is resolved to an
+ * synced header when create_if_missing is 1. Opening the same file twice does
+ * not lock it; see the note on the store type. The path is resolved to an
  * absolute path when the store is opened, following symbolic links on POSIX.
  * Later operations, including compaction, use that resolved path, so changing
  * the working directory after open does not affect the store.

@@ -97,6 +97,12 @@ package files. See `CMakeLists.txt`.
 - macOS `fsync` does not flush the drive's write cache. Windows does not sync the
   parent directory after creating a file.
 - A store is not thread-safe.
+- There is no file lock. Two stores open on the same file, in one process or
+  several, overwrite each other's records, and a put that returned `OKV_OK` can
+  be lost. Open each file with one store at a time. Locking is not provided.
+- Compaction reserves the name `<path>.tmp`. Any existing entry there is
+  removed, and a symbolic link there is removed without touching its target.
+- The store path is resolved at open. A later `chdir` does not move the store.
 
 ## Documentation
 

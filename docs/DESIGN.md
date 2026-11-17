@@ -193,3 +193,10 @@ The public header `openkv.h` contains no test hooks. Test hooks live in
 ## Concurrency
 
 A store is not thread-safe. Callers must serialize access to a store.
+
+There is no file lock, and openkv does not add one. Two stores open on the same
+file, in one process or several, do not see each other's writes. Each appends
+to the log at its own idea of the end of the file, so their records overwrite
+each other. A put that returned `OKV_OK` can be lost this way, and compaction by
+one store can replace the file under the other. Open each file with one store at
+a time. Other processes must not write to the file while a store is open.
