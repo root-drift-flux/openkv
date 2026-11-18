@@ -1373,6 +1373,53 @@ static void test_compact_parent_sync(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * If reopening the compacted file fails, the store is poisoned. Writes,
+ * removes, syncs, and compaction are then refused without any call to the
+ * adapter.
+ */
+static void test_compact_reopen_poison(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    bytes compacted;
+    unsigned long writes;
+    unsigned long opens;
+    unsigned long syncs;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    okv_mock_reset_counts(&io);
+    /* Call 1 is the temporary file open; call 2 reopens the compacted file. */
+    okv_mock_fail_on(&io, OKV_MOCK_OP_OPEN, 2, 0, 1);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_OPEN));
+    okv_mock_clear_failures(&io);
+    compacted = snapshot(&io, MP);
+    CHECK(compacted.size == 13u + 18u + 18u);
+    free_bytes(compacted);
+    verify_store(s, &m);
+
+    writes = okv_mock_call_count(&io, OKV_MOCK_OP_WRITE);
+    opens = okv_mock_call_count(&io, OKV_MOCK_OP_OPEN);
+    syncs = okv_mock_call_count(&io, OKV_MOCK_OP_SYNC);
+    CHECK(okv_put(s, "kk", 4) == OKV_IO_ERROR);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_WRITE) == writes);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_OPEN) == opens);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_SYNC) == syncs);
+    verify_store(s, &m);
+    okv_close(s);
+
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /* A leftover temporary file from an earlier compaction is replaced. */
 
 static void test_compact_leftover_temp(void)
@@ -1587,6 +1634,7 @@ int main(int argc, char **argv)
     test_attribute_faults();
     test_compact_temp_sync_order();
     test_compact_parent_sync();
+    test_compact_reopen_poison();
 
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
