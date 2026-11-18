@@ -1328,6 +1328,51 @@ static void test_compact_temp_sync_order(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * The parent directory is synced after the replace, not before. A failed sync
+ * is reported as OKV_IO_ERROR, and the compacted store stays usable.
+ */
+static void test_compact_parent_sync(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    long replace;
+    long parent;
+    bytes compacted;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    okv_mock_log_start(&io);
+    CHECK(okv_compact(s) == OKV_OK);
+    replace = log_first_after(&io, OKV_MOCK_OP_REPLACE, MP ".tmp", MP, -1);
+    CHECK(replace >= 0);
+    parent = log_first_after(&io, OKV_MOCK_OP_SYNC_PARENT, MP, NULL, replace);
+    CHECK(parent > replace);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC_PARENT, 1, 0, 1);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_SYNC_PARENT));
+    okv_mock_clear_failures(&io);
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    compacted = snapshot(&io, MP);
+    CHECK(compacted.size == 13u + 18u + 18u);
+    free_bytes(compacted);
+    verify_store(s, &m);
+    CHECK(okv_put(s, "kk", 4) == OKV_OK);
+    CHECK(okv_remove(s, "kk") == OKV_OK);
+    okv_close(s);
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /* A leftover temporary file from an earlier compaction is replaced. */
 
 static void test_compact_leftover_temp(void)
@@ -1541,6 +1586,7 @@ int main(int argc, char **argv)
     test_compact_leftover_temp();
     test_attribute_faults();
     test_compact_temp_sync_order();
+    test_compact_parent_sync();
 
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
