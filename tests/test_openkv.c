@@ -1088,8 +1088,50 @@ static void test_put_remove_faults(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * A failed remove whose rollback truncate also fails poisons the store. Later
+ * writes, removes, syncs, and compaction are refused without an adapter call.
+ */
+static void test_remove_rollback_poison(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    unsigned long writes;
+    unsigned long opens;
+    int value = 0;
+
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+    CHECK(okv_put(s, "beta", 2) == OKV_OK);
+
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 3, 1);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_TRUNCATE, 1, 0, 1);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_WRITE));
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_TRUNCATE));
+    okv_mock_clear_failures(&io);
+
+    /* The failed remove left the key in the map. Reads still work. */
+    CHECK(okv_get(s, "alpha", &value) == OKV_OK && value == 1);
+    CHECK(okv_size(s) == 2);
+
+    writes = okv_mock_call_count(&io, OKV_MOCK_OP_WRITE);
+    opens = okv_mock_call_count(&io, OKV_MOCK_OP_OPEN);
+    CHECK(okv_remove(s, "beta") == OKV_IO_ERROR);
+    CHECK(okv_put(s, "gamma", 3) == OKV_IO_ERROR);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_WRITE) == writes);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_OPEN) == opens);
+    CHECK(okv_get(s, "beta", &value) == OKV_OK && value == 2);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 static void test_sync_each_write(void)
 {
+
     okv_mock_io io;
     openkv *s;
     model m;
@@ -1683,7 +1725,9 @@ int main(int argc, char **argv)
     test_repair_then_put();
 
     test_put_remove_faults();
+    test_remove_rollback_poison();
     test_sync_each_write();
+
     test_allocation_sweeps();
     test_compact_basic();
     test_compact_leftover_temp();
