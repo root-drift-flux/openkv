@@ -743,8 +743,62 @@ static void test_open_and_create(void)
 /* Fault injection on open                                             */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Repair truncates a torn tail and sets the store's size to the repaired size.
+ * A failed put after that must roll back to the repaired size, not the old one.
+ */
+static void test_repair_then_put(void)
+{
+    okv_mock_io io;
+    openkv *s = NULL;
+    unsigned char file[13 + 18 + 5];
+    size_t length = 0;
+    model m;
+    bytes before;
+    okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+
+    okv_encode_header(file);
+    length = 13;
+    length += raw_record(file + length, OKV_RECORD_TYPE_PUT, "alpha", 5, 1);
+    memset(file + length, 0xEE, 5);
+    length += 5;
+
+    okv_mock_init(&io);
+    CHECK(okv_mock_set_file(&io, MP, file, length));
+    CHECK(okv_open_with_ops(MP, &repair, &s, okv_mock_ops(&io)) == OKV_OK);
+    CHECK(s != NULL);
+    memset(&m, 0, sizeof(m));
+    m.present[0] = 1;
+    m.value[0] = 1;
+    verify_store(s, &m);
+    before = snapshot(&io, MP);
+    CHECK(before.size == 13u + 18u);
+
+    /* The write tears after 5 bytes. The rollback truncates to 31, not 36. */
+    okv_mock_fail_on(&io, OKV_MOCK_OP_WRITE, 1, 5, 1);
+    CHECK(okv_put(s, "beta", 2) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_WRITE));
+    okv_mock_clear_failures(&io);
+    expect_same_bytes(&io, MP, before);
+    free_bytes(before);
+    verify_store(s, &m);
+
+    /* A successful put appends at the repaired size; strict reopen succeeds. */
+    CHECK(okv_put(s, "beta", 2) == OKV_OK);
+    m.present[1] = 1;
+    m.value[1] = 2;
+    verify_store(s, &m);
+    okv_close(s);
+
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 static void test_open_faults(void)
 {
+
     okv_mock_io io;
     openkv *s = NULL;
     okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
@@ -1626,6 +1680,8 @@ int main(int argc, char **argv)
     test_open_and_create();
     test_open_faults();
     test_resolve_faults();
+    test_repair_then_put();
+
     test_put_remove_faults();
     test_sync_each_write();
     test_allocation_sweeps();
