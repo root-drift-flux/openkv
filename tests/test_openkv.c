@@ -796,6 +796,54 @@ static void test_repair_then_put(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * The adapter may return fewer bytes than asked for. Open must keep reading
+ * until each header and record is complete, for every chunk size tried here.
+ */
+static void test_short_reads(void)
+{
+    bytes golden = build_golden();
+    size_t boundaries[GOLDEN_COUNT + 1];
+    size_t torn = golden.size - 3;
+    int k;
+
+    golden_boundaries(boundaries);
+    k = prefix_records_for_length(boundaries, torn);
+    for (size_t chunk = 1; chunk <= 7; chunk++) {
+        okv_mock_io io;
+        openkv *s = NULL;
+        model m;
+        okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+        okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
+        okv_mock_set_max_read_chunk(&io, chunk);
+        CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) == OKV_OK);
+        golden_model(GOLDEN_COUNT, &m);
+        verify_store(s, &m);
+        okv_close(s);
+        okv_mock_destroy(&io);
+
+        /* A torn tail under repair is read in pieces too, then truncated. */
+        okv_mock_init(&io);
+        CHECK(okv_mock_set_file(&io, MP, golden.data, torn));
+        okv_mock_set_max_read_chunk(&io, chunk);
+        CHECK(okv_open_with_ops(MP, &repair, &s, okv_mock_ops(&io)) == OKV_OK);
+        golden_model((size_t)k, &m);
+        verify_store(s, &m);
+        okv_close(s);
+        CHECK(okv_mock_file_exists(&io, MP));
+        {
+            bytes after = snapshot(&io, MP);
+            CHECK(after.size == boundaries[k]);
+            free_bytes(after);
+        }
+        okv_mock_destroy(&io);
+    }
+    free_bytes(golden);
+}
+
 static void test_open_faults(void)
 {
 
@@ -1716,7 +1764,9 @@ int main(int argc, char **argv)
     test_record_encoding();
     test_record_prefix_decode();
     test_golden_fixture(argv[1]);
+    test_short_reads();
     test_truncation_every_offset();
+
     test_every_single_bit_flip();
     test_crafted_invalid_records();
     test_open_and_create();
