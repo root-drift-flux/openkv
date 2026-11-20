@@ -409,8 +409,75 @@ static void test_io_failure_paths(void)
     CHECK(s == NULL);
 }
 
+/* Reads a whole file into a newly allocated buffer. The caller frees it. */
+static unsigned char *read_all(const char *path, size_t *out_size)
+{
+    long size = file_size_of(path);
+    unsigned char *buffer;
+    FILE *f;
+
+    *out_size = 0;
+    if (size < 0) {
+        return NULL;
+    }
+    buffer = malloc((size_t)size + 1u);
+    if (buffer == NULL) {
+        return NULL;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        free(buffer);
+        return NULL;
+    }
+    *out_size = fread(buffer, 1, (size_t)size, f);
+    fclose(f);
+    return buffer;
+}
+
+/*
+ * Opening an existing store with create_if_missing set reopens it. The file is
+ * not treated as new: its records stay and its bytes do not change. This holds
+ * because the create is exclusive, so an existing file is never re-initialized.
+ */
+static void test_create_over_existing_store(void)
+{
+    char path[512];
+    openkv *s;
+    okv_options options = default_options();
+    unsigned char *before;
+    unsigned char *after;
+    size_t before_size = 0;
+    size_t after_size = 0;
+
+    make_path(path, sizeof(path), "exclusive");
+    remove_test_files(path);
+    options.create_if_missing = 1;
+    s = open_ok(path, &options);
+    CHECK(okv_put(s, "a", 1) == OKV_OK);
+    CHECK(okv_put(s, "b", 2) == OKV_OK);
+    okv_close(s);
+
+    before = read_all(path, &before_size);
+    CHECK(before != NULL && before_size > 13);
+    s = open_ok(path, &options);
+    CHECK(okv_size(s) == 2);
+    expect_value(s, "a", 1);
+    expect_value(s, "b", 2);
+    okv_close(s);
+
+    after = read_all(path, &after_size);
+    CHECK(after != NULL);
+    CHECK(after_size == before_size);
+    CHECK(after != NULL && before != NULL &&
+          memcmp(after, before, before_size) == 0);
+    free(before);
+    free(after);
+    remove_test_files(path);
+}
+
 static void test_utf8_path(void)
 {
+
     char path[512];
     openkv *s;
     okv_options create = default_options();
@@ -850,6 +917,8 @@ int main(int argc, char **argv)
     test_recovery_on_real_file();
     test_io_failure_paths();
     test_utf8_path();
+    test_create_over_existing_store();
+
     test_key_limits();
     test_model_on_real_file(UINT32_C(0x9e3779b9));
     test_model_on_real_file(UINT32_C(0x85ebca6b));
