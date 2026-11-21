@@ -4,9 +4,11 @@
  * and after each test. These tests run on Linux, macOS, and Windows in CI.
  * POSIX-only tests are guarded by !defined(_WIN32).
  */
+/* NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
+/* NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
