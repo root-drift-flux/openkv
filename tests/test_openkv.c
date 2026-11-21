@@ -1286,21 +1286,25 @@ static void test_remove_rollback_poison(void)
 
 static void test_sync_each_write(void)
 {
-
     okv_mock_io io;
     openkv *s;
     model m;
     bytes before;
     int value = 0;
+    unsigned long writes;
 
     okv_mock_init(&io);
     s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_EACH_WRITE);
     CHECK(okv_put(s, "alpha", 1) == OKV_OK);
 
-    /* A sync failure after a complete append keeps the record and the store. */
+    /*
+     * A sync failure after a complete append keeps the record in the file and
+     * the value in the map, and poisons the store.
+     */
     before = snapshot(&io, MP);
     okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
     CHECK(okv_put(s, "beta", 2) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_SYNC));
     okv_mock_clear_failures(&io);
     CHECK(okv_get(s, "beta", &value) == OKV_OK && value == 2);
     {
@@ -1309,20 +1313,78 @@ static void test_sync_each_write(void)
         free_bytes(after);
     }
     free_bytes(before);
-    CHECK(okv_sync(s) == OKV_OK);
 
-    /* A sync failure after remove keeps the removal in the file and the map. */
-    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    /* Poisoned: writes and syncs are refused before any adapter write. */
+    writes = okv_mock_call_count(&io, OKV_MOCK_OP_WRITE);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_put(s, "gamma", 3) == OKV_IO_ERROR);
     CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
-    okv_mock_clear_failures(&io);
-    CHECK(okv_get(s, "alpha", &value) == OKV_NOT_FOUND);
-    CHECK(okv_sync(s) == OKV_OK);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_WRITE) == writes);
+    CHECK(okv_get(s, "alpha", &value) == OKV_OK && value == 1);
     okv_close(s);
 
     /* Reopen replays both records. */
     memset(&m, 0, sizeof(m));
+    m.present[0] = 1;
+    m.value[0] = 1;
     m.present[1] = 1;
     m.value[1] = 2;
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+
+    /*
+     * A sync failure after remove keeps the removal in the file and the map,
+     * and poisons the store.
+     */
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_EACH_WRITE);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    okv_mock_clear_failures(&io);
+    CHECK(okv_get(s, "alpha", &value) == OKV_NOT_FOUND);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    okv_close(s);
+
+    memset(&m, 0, sizeof(m));
+    m.present[1] = 1;
+    m.value[1] = 2;
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
+/*
+ * After one failed okv_sync the fault is gone, but a second sync must still
+ * fail: the store is poisoned. Nothing is retried against the adapter.
+ */
+static void test_sync_failure_poisons(void)
+{
+    okv_mock_io io;
+    openkv *s;
+    model m;
+    unsigned long syncs;
+    int value = 0;
+
+    okv_mock_init(&io);
+    s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_SYNC, 1, 0, 1);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_SYNC));
+    okv_mock_clear_failures(&io);
+
+    syncs = okv_mock_call_count(&io, OKV_MOCK_OP_SYNC);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_SYNC) == syncs);
+    CHECK(okv_put(s, "beta", 2) == OKV_IO_ERROR);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_get(s, "alpha", &value) == OKV_OK && value == 1);
+    okv_close(s);
+
+    memset(&m, 0, sizeof(m));
+    m.present[0] = 1;
+    m.value[0] = 1;
     s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
     verify_store(s, &m);
     okv_close(s);
@@ -1885,6 +1947,7 @@ int main(int argc, char **argv)
     test_put_remove_faults();
     test_remove_rollback_poison();
     test_sync_each_write();
+    test_sync_failure_poisons();
 
     test_allocation_sweeps();
     test_compact_basic();

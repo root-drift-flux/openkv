@@ -505,11 +505,17 @@ okv_status okv_get(const openkv *store, const char *key, int *out_value)
     return map_status(hm_get(store->map, key, out_value));
 }
 
-/* Syncs after a complete append when the store is configured for it. */
+/*
+ * Syncs after a complete append when the store is configured for it. A failed
+ * sync poisons the store: after a failed fsync the kernel may have dropped the
+ * unwritten data and cleared the error, so a later sync is not evidence of
+ * durability.
+ */
 static okv_status sync_after_write(openkv *store)
 {
     if (store->options.sync_policy == OKV_SYNC_EACH_WRITE &&
         file_sync(store) != OKV_OK) {
+        store->poisoned = 1;
         return OKV_IO_ERROR;
     }
     return OKV_OK;
@@ -648,7 +654,11 @@ okv_status okv_sync(openkv *store)
     if (store->poisoned) {
         return OKV_IO_ERROR;
     }
-    return file_sync(store) == OKV_OK ? OKV_OK : OKV_IO_ERROR;
+    if (file_sync(store) != OKV_OK) {
+        store->poisoned = 1;
+        return OKV_IO_ERROR;
+    }
+    return OKV_OK;
 }
 
 typedef struct {

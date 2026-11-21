@@ -25,6 +25,8 @@ const char *okv_status_string(okv_status status);
 
 typedef enum { OKV_TAIL_STRICT = 0, OKV_TAIL_REPAIR = 1 } okv_tail_policy;
 
+/* OKV_SYNC_EACH_WRITE: a failed sync after a write poisons the store
+ * (okv_sync). */
 typedef enum { OKV_SYNC_MANUAL = 0, OKV_SYNC_EACH_WRITE = 1 } okv_sync_policy;
 
 typedef struct {
@@ -88,7 +90,13 @@ okv_status okv_remove(openkv *store, const char *key);
 /*
  * Flushes the file with the platform durability operation. Calling this on a
  * clean store is allowed. Returns OKV_IO_ERROR if the platform sync fails.
+ *
+ * A failed sync poisons the store. This call and later writes, removes, syncs,
+ * and compaction then return OKV_IO_ERROR, and reads still work. After a failed
+ * sync the durable contents are unknown, so close the store and reopen the file
+ * to see what it holds. A retry does not clear the poison.
  */
+
 okv_status okv_sync(openkv *store);
 
 /*

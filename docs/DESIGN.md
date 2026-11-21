@@ -104,9 +104,13 @@ reopen, and the parent directory sync all use the resolved path.
   store remains usable.
 - If that truncate or the map restore fails, the store is poisoned. Writes,
   compaction, and sync then return `OKV_IO_ERROR`. Reads stay safe.
-- With `OKV_SYNC_EACH_WRITE`, a sync failure returns `OKV_IO_ERROR` after the
-  complete record is in the file. The store stays usable and a retried
-  `okv_sync` can succeed.
+- A failed sync poisons the store, under either sync policy. With
+  `OKV_SYNC_EACH_WRITE`, a sync failure returns `OKV_IO_ERROR` after the
+  complete record is in the file; the map keeps the new value, and the store is
+  poisoned. A later `okv_sync`, put, remove, or compaction returns
+  `OKV_IO_ERROR` without calling the adapter. Reads still work.
+- The poison is not cleared by a retry. After a failed sync the file's durable
+  contents are unknown. A new open replays what the file holds.
 
 ## Compaction
 
@@ -170,6 +174,11 @@ Failure handling:
   use `F_FULLFSYNC`. Durability on macOS is therefore weaker than on Linux.
 - With `OKV_SYNC_MANUAL` (the default), a crash can lose writes that were not
   followed by `okv_sync`. A reopen then sees a valid prefix of the log.
+- A failed sync poisons the store rather than being retried. On Linux, after
+  `fsync` fails the kernel may drop the unwritten pages and report the error
+  only once, so a later sync can succeed without the data having reached the
+  disk. The store does not treat such a later success as proof of durability.
+
 
 ## Platform adapter
 
