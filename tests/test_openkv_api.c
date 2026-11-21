@@ -69,9 +69,14 @@ static void remove_file(const char *path)
 
 static void remove_test_files(const char *path)
 {
-    char tmp[512];
+    static const char suffix[] = ".tmp";
+    char tmp[1024];
+    size_t length = strlen(path);
+
     remove_file(path);
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    CHECK(length < sizeof(tmp) - sizeof(suffix));
+    memcpy(tmp, path, length);
+    memcpy(tmp + length, suffix, sizeof(suffix));
     remove_file(tmp);
 }
 
