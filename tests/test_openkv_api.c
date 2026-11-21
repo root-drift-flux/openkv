@@ -75,7 +75,7 @@ static void remove_test_files(const char *path)
 
     remove_file(path);
     CHECK(length < sizeof(tmp) - sizeof(suffix));
-    memcpy(tmp, path, length);
+    memcpy(tmp, path, length + 1);
     memcpy(tmp + length, suffix, sizeof(suffix));
     remove_file(tmp);
 }
