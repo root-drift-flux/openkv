@@ -846,6 +846,43 @@ static void test_compaction_reserved_temp_name(void)
 }
 
 /*
+ * A FIFO, a directory, or a character device at the store path is refused in
+ * both open modes, and the object is neither modified nor removed.
+ */
+static void test_special_files_refused(void)
+{
+    char path[512];
+    struct stat info;
+    okv_options create = default_options();
+    openkv *s = NULL;
+
+    create.create_if_missing = 1;
+
+    make_path(path, sizeof(path), "special-fifo");
+    remove_test_files(path);
+    CHECK(mkfifo(path, 0600) == 0);
+    CHECK(okv_open(path, NULL, &s) == OKV_IO_ERROR);
+    CHECK(s == NULL);
+    CHECK(okv_open(path, &create, &s) == OKV_IO_ERROR);
+    CHECK(s == NULL);
+    CHECK(lstat(path, &info) == 0 && S_ISFIFO(info.st_mode));
+    (void)remove(path);
+
+    make_path(path, sizeof(path), "special-dir");
+    (void)rmdir(path);
+    CHECK(mkdir(path, 0700) == 0);
+    CHECK(okv_open(path, NULL, &s) == OKV_IO_ERROR);
+    CHECK(s == NULL);
+    CHECK(okv_open(path, &create, &s) == OKV_IO_ERROR);
+    CHECK(s == NULL);
+    CHECK(lstat(path, &info) == 0 && S_ISDIR(info.st_mode));
+    CHECK(rmdir(path) == 0);
+
+    CHECK(okv_open("/dev/null", &create, &s) == OKV_IO_ERROR);
+    CHECK(s == NULL);
+}
+
+/*
  * Compacting through a symbolic link keeps the link and compacts the target.
  */
 static void test_compaction_through_symlink(void)
@@ -935,6 +972,7 @@ int main(int argc, char **argv)
     test_compaction_reserved_temp_name();
     test_store_descriptor_cloexec();
     test_permissions_kept_by_compaction();
+    test_special_files_refused();
 #endif
 
     printf("API tests passed (%d checks)\n", checks_run);

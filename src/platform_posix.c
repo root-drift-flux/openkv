@@ -28,14 +28,33 @@
 #error "openkv POSIX adapter requires a 64-bit signed off_t range"
 #endif
 
-/* Every descriptor is close-on-exec so child processes do not inherit it. */
+/*
+ * Every descriptor is close-on-exec. O_NONBLOCK and O_NOCTTY keep a FIFO or a
+ * terminal from blocking the open or becoming the controlling terminal. Such
+ * files are refused right after the open, before any read or write.
+ */
 static int okv_posix_retry_open(const char *path, int flags, mode_t mode)
 {
     int fd;
     do {
-        fd = open(path, flags | O_CLOEXEC, mode);
+        fd = open(path, flags | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, mode);
     } while (fd < 0 && errno == EINTR);
     return fd;
+}
+
+/* Returns OKV_OK only for a regular file. Pipes, devices, and sockets fail. */
+static okv_status okv_posix_require_regular(int fd)
+{
+    struct stat info;
+    int result;
+
+    do {
+        result = fstat(fd, &info);
+    } while (result != 0 && errno == EINTR);
+    if (result != 0 || !S_ISREG(info.st_mode)) {
+        return OKV_IO_ERROR;
+    }
+    return OKV_OK;
 }
 
 static okv_status okv_posix_open(void *context, const char *path,
@@ -81,6 +100,10 @@ static okv_status okv_posix_open(void *context, const char *path,
         }
     }
 
+    if (okv_posix_require_regular(fd) != OKV_OK) {
+        (void)close(fd);
+        return OKV_IO_ERROR;
+    }
     out_file->native = (intptr_t)fd;
     *out_created = created;
     return OKV_OK;

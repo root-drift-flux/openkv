@@ -51,6 +51,12 @@ static HANDLE okv_win32_handle(const okv_file *file)
     return (HANDLE)file->native;
 }
 
+/* Only disk files are stores. Pipes, character devices, and others fail. */
+static okv_status okv_win32_require_disk(HANDLE handle)
+{
+    return GetFileType(handle) == FILE_TYPE_DISK ? OKV_OK : OKV_IO_ERROR;
+}
+
 static okv_status okv_win32_open(void *context, const char *path,
                                  okv_open_mode mode, okv_file *out_file,
                                  int *out_created)
@@ -112,6 +118,10 @@ static okv_status okv_win32_open(void *context, const char *path,
     }
     free(wide_path);
 
+    if (okv_win32_require_disk(handle) != OKV_OK) {
+        (void)CloseHandle(handle);
+        return OKV_IO_ERROR;
+    }
     out_file->native = (intptr_t)handle;
     *out_created = created;
     return OKV_OK;
