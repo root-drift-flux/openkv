@@ -92,7 +92,6 @@ package files. See `CMakeLists.txt`.
 - A failed sync poisons the store: later writes, removes, syncs, and compaction
   return `OKV_IO_ERROR`. Reopen the file to see what it holds.
 - The default sync policy is manual. Writes that were not followed by
-
   `okv_sync` may be lost in a crash. A reopen then sees a valid prefix of the
   log.
 - Compaction is atomic with respect to the file path on POSIX and Windows. The

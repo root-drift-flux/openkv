@@ -96,7 +96,6 @@ okv_status okv_remove(openkv *store, const char *key);
  * sync the durable contents are unknown, so close the store and reopen the file
  * to see what it holds. A retry does not clear the poison.
  */
-
 okv_status okv_sync(openkv *store);
 
 /*

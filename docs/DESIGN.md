@@ -179,7 +179,6 @@ Failure handling:
   only once, so a later sync can succeed without the data having reached the
   disk. The store does not treat such a later success as proof of durability.
 
-
 ## Platform adapter
 
 The core code talks to the file system only through `okv_io_ops` and an
