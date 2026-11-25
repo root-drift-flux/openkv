@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 
-# Every job checks out the pinned openhash v1.0.0 source into deps/openhash,
+# Every job checks out the pinned openhash v1.1.0 source into deps/openhash,
 # installs it into prefix/, and then builds openkv against that installed
 # package. This matches the local verification path.
 
@@ -36,12 +36,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Install openhash
         shell: bash
@@ -67,12 +67,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Run sanitizer suite
         run: make sanitize OPENHASH_DIR=deps/openhash CC=clang
@@ -83,12 +83,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Install valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
@@ -101,12 +101,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Install tools
         run: |
@@ -128,12 +128,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Run bounded fuzzing
         run: make fuzz OPENHASH_DIR=deps/openhash FUZZ_CC=clang FUZZ_TIME=5
@@ -144,12 +144,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Install openhash
         run: |
@@ -174,12 +174,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out openhash v1.0.0
+      - name: Check out openhash v1.1.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: fddfa3a04c33891d45643cead7e3e0e50de953c7 # v1.0.0
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
           path: deps/openhash
       - name: Install 32-bit toolchain
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib

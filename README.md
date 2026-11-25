@@ -3,7 +3,7 @@
 openkv is a persistent string-to-int store written in C11. Each live entry is
 kept in memory, and every change is appended to a log file that is replayed on
 open. It is built on [openhash](https://github.com/root-drift-flux/openhash)
-v1.0.0.
+v1.1.0.
 
 Version: 1.0.0. Public API: `openkv.h`.
 
@@ -50,7 +50,7 @@ too, and `okv_status_string` returns a readable name for each.
 
 ## Building
 
-The library needs the openhash v1.0.0 source tree for its tests, and the
+The library needs the openhash v1.1.0 source tree for its tests, and the
 installed package for the library itself.
 
 CMake:

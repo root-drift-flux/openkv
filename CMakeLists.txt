@@ -16,22 +16,22 @@ option(OPENKV_BUILD_STRESS "Build the long-running randomized stress test" OFF)
 option(OPENKV_BUILD_BENCHMARKS "Build the benchmark runner" OFF)
 option(OPENKV_BUILD_FUZZER "Build the libFuzzer harness (requires Clang)" OFF)
 option(OPENKV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-option(OPENKV_USE_FETCHCONTENT "Fetch the pinned openhash v1.0.0 source instead of using an installed package" OFF)
+option(OPENKV_USE_FETCHCONTENT "Fetch the pinned openhash v1.1.0 source instead of using an installed package" OFF)
 set(OPENKV_OPENHASH_SOURCE_DIR "" CACHE PATH
-    "Path to the pinned openhash v1.0.0 source tree used by the test and fuzzer builds")
+    "Path to the pinned openhash v1.1.0 source tree used by the test and fuzzer builds")
 
 if(OPENKV_USE_FETCHCONTENT)
     include(FetchContent)
     FetchContent_Declare(openhash
         GIT_REPOSITORY https://github.com/root-drift-flux/openhash.git
-        GIT_TAG v1.0.0
+        GIT_TAG 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
     )
     FetchContent_MakeAvailable(openhash)
     if(NOT OPENKV_OPENHASH_SOURCE_DIR)
         set(OPENKV_OPENHASH_SOURCE_DIR "${openhash_SOURCE_DIR}")
     endif()
 else()
-    find_package(openhash 1.0 CONFIG REQUIRED)
+    find_package(openhash 1.1 CONFIG REQUIRED)
 endif()
 
 function(okv_enable_warnings target)
@@ -62,7 +62,7 @@ if(OPENKV_BUILD_TESTS OR OPENKV_BUILD_FUZZER)
     endif()
     if(NOT EXISTS "${OPENKV_OPENHASH_SOURCE_DIR}/hashmap.c")
         message(FATAL_ERROR
-            "The openkv tests and fuzzer need the pinned openhash v1.0.0 source tree. Set OPENKV_OPENHASH_SOURCE_DIR or enable OPENKV_USE_FETCHCONTENT.")
+            "The openkv tests and fuzzer need the pinned openhash v1.1.0 source tree. Set OPENKV_OPENHASH_SOURCE_DIR or enable OPENKV_USE_FETCHCONTENT.")
     endif()
 endif()
 
