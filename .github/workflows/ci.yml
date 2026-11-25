@@ -77,6 +77,56 @@ jobs:
       - name: Run sanitizer suite
         run: make sanitize OPENHASH_DIR=deps/openhash CC=clang
 
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out openhash v1.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: root-drift-flux/openhash
+          ref: 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
+          path: deps/openhash
+      - name: Install openhash
+        shell: bash
+        run: |
+          cmake -S deps/openhash -B deps/build-openhash -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/prefix"
+          cmake --build deps/build-openhash --config Release
+          cmake --install deps/build-openhash --config Release
+      - name: Configure and build
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$PWD/prefix" -DOPENKV_OPENHASH_SOURCE_DIR="$PWD/deps/openhash" -DOPENKV_BUILD_TESTS=ON -DOPENKV_BUILD_STRESS=ON -DOPENKV_WARNINGS_AS_ERRORS=ON -DCMAKE_C_FLAGS="--coverage -O0" -DCMAKE_EXE_LINKER_FLAGS="--coverage"
+          cmake --build build --config Debug
+      - name: Run tests
+        shell: bash
+        run: ctest --test-dir build -C Debug --output-on-failure
+      - name: Generate coverage reports
+        shell: bash
+        run: |
+          mkdir -p coverage
+          # Product objects only: openkv.c, format.c, and platform_posix.c as
+          # built into the openkv library, the code that ships. The API and
+          # stress tests link this library, so they exercise the POSIX adapter.
+          # The internal suite builds its own copies with OPENKV_TESTING and a
+          # mock adapter, so it never runs platform_posix.c and is not counted.
+          mapfile -t notes < <(find build/CMakeFiles/openkv.dir -type f \( -name 'openkv.c.gcno' -o -name 'format.c.gcno' -o -name 'platform_posix.c.gcno' \) | sort)
+          if [ "${#notes[@]}" -ne 3 ]; then
+            echo "expected exactly 3 product .gcno files, found ${#notes[@]}" >&2
+            printf '%s\n' "${notes[@]}" >&2
+            exit 1
+          fi
+          for note in "${notes[@]}"; do
+            (cd coverage && gcov -b -c "$GITHUB_WORKSPACE/$note")
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage/
+
   memcheck:
     runs-on: ubuntu-latest
     steps:
