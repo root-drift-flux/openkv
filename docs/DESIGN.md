@@ -130,6 +130,13 @@ reopen, and the parent directory sync all use the resolved path.
    `rename` on POSIX).
 4. Reopen the store at the path.
 
+The record order in the compacted file is not fixed. openhash seeds each map
+with random bytes, so its iteration order differs between runs. Two compactions
+of the same data can therefore write the same records in a different order and
+produce different bytes. Each file holds one PUT per live key, and replaying
+either one gives the same map. The tests check compacted files by size and by
+the values they hold, not by their bytes.
+
 ### Permissions and ownership
 
 Compaction must not change who can read or write the store.
