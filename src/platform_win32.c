@@ -52,14 +52,14 @@ static HANDLE okv_win32_handle(const okv_file *file)
 }
 
 /* Only disk files are stores. Pipes, character devices, and others fail. */
-static okv_status okv_win32_require_disk(HANDLE handle)
+static enum okv_status okv_win32_require_disk(HANDLE handle)
 {
     return GetFileType(handle) == FILE_TYPE_DISK ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_win32_open(void *context, const char *path,
-                                 okv_open_mode mode, okv_file *out_file,
-                                 int *out_created)
+static enum okv_status okv_win32_open(void *context, const char *path,
+                                      okv_open_mode mode, okv_file *out_file,
+                                      int *out_created)
 {
     wchar_t *wide_path;
     HANDLE handle = INVALID_HANDLE_VALUE;
@@ -127,7 +127,7 @@ static okv_status okv_win32_open(void *context, const char *path,
     return OKV_OK;
 }
 
-static okv_status okv_win32_close(void *context, okv_file *file)
+static enum okv_status okv_win32_close(void *context, okv_file *file)
 {
     (void)context;
     if (file == NULL) {
@@ -140,9 +140,9 @@ static okv_status okv_win32_close(void *context, okv_file *file)
     return OKV_OK;
 }
 
-static okv_status okv_win32_read_at(void *context, okv_file *file,
-                                    uint64_t offset, unsigned char *buffer,
-                                    size_t length, size_t *out_read)
+static enum okv_status okv_win32_read_at(void *context, okv_file *file,
+                                         uint64_t offset, unsigned char *buffer,
+                                         size_t length, size_t *out_read)
 {
     size_t total = 0;
 
@@ -178,10 +178,10 @@ static okv_status okv_win32_read_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_win32_write_all_at(void *context, okv_file *file,
-                                         uint64_t offset,
-                                         const unsigned char *buffer,
-                                         size_t length)
+static enum okv_status okv_win32_write_all_at(void *context, okv_file *file,
+                                              uint64_t offset,
+                                              const unsigned char *buffer,
+                                              size_t length)
 {
     size_t total = 0;
 
@@ -212,7 +212,7 @@ static okv_status okv_win32_write_all_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_win32_sync(void *context, okv_file *file)
+static enum okv_status okv_win32_sync(void *context, okv_file *file)
 {
     (void)context;
     if (file == NULL) {
@@ -222,8 +222,8 @@ static okv_status okv_win32_sync(void *context, okv_file *file)
                                                          : OKV_IO_ERROR;
 }
 
-static okv_status okv_win32_truncate(void *context, okv_file *file,
-                                     uint64_t length)
+static enum okv_status okv_win32_truncate(void *context, okv_file *file,
+                                          uint64_t length)
 {
     LARGE_INTEGER position;
 
@@ -239,8 +239,8 @@ static okv_status okv_win32_truncate(void *context, okv_file *file,
     return SetEndOfFile(okv_win32_handle(file)) != 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_win32_size(void *context, okv_file *file,
-                                 uint64_t *out_size)
+static enum okv_status okv_win32_size(void *context, okv_file *file,
+                                      uint64_t *out_size)
 {
     LARGE_INTEGER size;
 
@@ -256,8 +256,8 @@ static okv_status okv_win32_size(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_win32_replace(void *context, const char *from,
-                                    const char *to)
+static enum okv_status okv_win32_replace(void *context, const char *from,
+                                         const char *to)
 {
     wchar_t *wide_from;
     wchar_t *wide_to;
@@ -281,7 +281,7 @@ static okv_status okv_win32_replace(void *context, const char *from,
     return ok != 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_win32_remove(void *context, const char *path)
+static enum okv_status okv_win32_remove(void *context, const char *path)
 {
     wchar_t *wide_path;
     BOOL ok;
@@ -299,7 +299,7 @@ static okv_status okv_win32_remove(void *context, const char *path)
     return ok != 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_win32_sync_parent(void *context, const char *path)
+static enum okv_status okv_win32_sync_parent(void *context, const char *path)
 {
     (void)context;
     if (path == NULL) {
@@ -317,8 +317,8 @@ static okv_status okv_win32_sync_parent(void *context, const char *path)
  * Makes the path absolute with GetFullPathNameW. Unlike POSIX realpath this
  * does not resolve symbolic links or junctions.
  */
-static okv_status okv_win32_resolve(void *context, const char *path,
-                                    char **out_path)
+static enum okv_status okv_win32_resolve(void *context, const char *path,
+                                         char **out_path)
 {
     wchar_t *wide;
     wchar_t *full;
@@ -379,8 +379,8 @@ static okv_status okv_win32_resolve(void *context, const char *path,
  * Windows ACLs are not copied. The compacted file gets the ACL it inherits from
  * its directory. Reads report zero and applies do nothing.
  */
-static okv_status okv_win32_get_attributes(void *context, okv_file *file,
-                                           okv_attributes *out_attributes)
+static enum okv_status okv_win32_get_attributes(void *context, okv_file *file,
+                                                okv_attributes *out_attributes)
 {
     (void)context;
     if (file == NULL || out_attributes == NULL) {
@@ -392,8 +392,9 @@ static okv_status okv_win32_get_attributes(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_win32_set_attributes(void *context, okv_file *file,
-                                           const okv_attributes *attributes)
+static enum okv_status
+okv_win32_set_attributes(void *context, okv_file *file,
+                         const okv_attributes *attributes)
 {
     (void)context;
     if (file == NULL || attributes == NULL) {

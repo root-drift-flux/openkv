@@ -6,8 +6,8 @@
 
 static int run(const char *path)
 {
-    okv_options options;
-    openkv *store = NULL;
+    struct okv_options options;
+    struct openkv *store = NULL;
     int value = 0;
     int failed = 0;
 

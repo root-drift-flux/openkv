@@ -42,35 +42,37 @@ typedef enum {
 
 typedef struct okv_io_ops {
     void *context;
-    okv_status (*open)(void *context, const char *path, okv_open_mode mode,
-                       okv_file *out_file, int *out_created);
-    okv_status (*close)(void *context, okv_file *file);
-    okv_status (*read_at)(void *context, okv_file *file, uint64_t offset,
-                          unsigned char *buffer, size_t length,
-                          size_t *out_read);
-    okv_status (*write_all_at)(void *context, okv_file *file, uint64_t offset,
-                               const unsigned char *buffer, size_t length);
-    okv_status (*sync)(void *context, okv_file *file);
-    okv_status (*truncate)(void *context, okv_file *file, uint64_t length);
-    okv_status (*size)(void *context, okv_file *file, uint64_t *out_size);
-    okv_status (*replace)(void *context, const char *from, const char *to);
-    okv_status (*remove)(void *context, const char *path);
-    okv_status (*sync_parent)(void *context, const char *path);
+    enum okv_status (*open)(void *context, const char *path, okv_open_mode mode,
+                            okv_file *out_file, int *out_created);
+    enum okv_status (*close)(void *context, okv_file *file);
+    enum okv_status (*read_at)(void *context, okv_file *file, uint64_t offset,
+                               unsigned char *buffer, size_t length,
+                               size_t *out_read);
+    enum okv_status (*write_all_at)(void *context, okv_file *file,
+                                    uint64_t offset,
+                                    const unsigned char *buffer, size_t length);
+    enum okv_status (*sync)(void *context, okv_file *file);
+    enum okv_status (*truncate)(void *context, okv_file *file, uint64_t length);
+    enum okv_status (*size)(void *context, okv_file *file, uint64_t *out_size);
+    enum okv_status (*replace)(void *context, const char *from, const char *to);
+    enum okv_status (*remove)(void *context, const char *path);
+    enum okv_status (*sync_parent)(void *context, const char *path);
     /*
      * Returns a newly allocated absolute path for an existing file. The caller
      * releases it with free(). Symbolic links are followed on POSIX.
      */
-    okv_status (*resolve)(void *context, const char *path, char **out_path);
+    enum okv_status (*resolve)(void *context, const char *path,
+                               char **out_path);
     /* Reads the permission bits, owner, and group of an open file. */
-    okv_status (*get_attributes)(void *context, okv_file *file,
-                                 okv_attributes *out_attributes);
+    enum okv_status (*get_attributes)(void *context, okv_file *file,
+                                      okv_attributes *out_attributes);
     /*
      * Applies attributes to an open file. Owner and group are restored where
      * the platform allows it. If they cannot be, no access is granted that
      * the original file did not already grant.
      */
-    okv_status (*set_attributes)(void *context, okv_file *file,
-                                 const okv_attributes *attributes);
+    enum okv_status (*set_attributes)(void *context, okv_file *file,
+                                      const okv_attributes *attributes);
 } okv_io_ops;
 
 /* Returns the platform adapter for the current build. */
@@ -94,25 +96,28 @@ typedef struct {
 } okv_record_info;
 
 /* Returns OKV_CORRUPT when key_len exceeds OKV_MAX_KEY_LENGTH. */
-okv_status okv_record_total_size(uint32_t key_len, size_t *out_size);
+enum okv_status okv_record_total_size(uint32_t key_len, size_t *out_size);
 
 /*
  * Encodes one record into out. capacity must be at least the total size.
  * key must point to key_len bytes (may be any pointer when key_len is 0).
  */
-okv_status okv_encode_record(unsigned char *out, size_t capacity, uint8_t type,
-                             const char *key, uint32_t key_len, int32_t value,
-                             size_t *out_size);
+enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
+                                  uint8_t type, const char *key,
+                                  uint32_t key_len, int32_t value,
+                                  size_t *out_size);
 
 /* Decodes and validates the fixed 9-byte prefix. Does not check the key or CRC.
  */
-okv_status
+enum okv_status
 okv_decode_record_prefix(const unsigned char in[OKV_RECORD_PREFIX_SIZE],
                          okv_record_info *out);
 
 #ifdef OPENKV_TESTING
-okv_status okv_open_with_ops(const char *path, const okv_options *options,
-                             openkv **out_store, const okv_io_ops *io);
+enum okv_status okv_open_with_ops(const char *path,
+                                  const struct okv_options *options,
+                                  struct openkv **out_store,
+                                  const okv_io_ops *io);
 void okv_test_fail_allocation_after(size_t successful_allocations);
 void okv_test_allow_all_allocations(void);
 #endif

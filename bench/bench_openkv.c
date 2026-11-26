@@ -41,7 +41,7 @@ static void fail(const char *message)
     exit(1);
 }
 
-static void check_ok(okv_status status, const char *what)
+static void check_ok(enum okv_status status, const char *what)
 {
     if (status != OKV_OK) {
         fprintf(stderr, "benchmark failure: %s returned %s\n", what,
@@ -76,10 +76,10 @@ static void init_keys(void)
     }
 }
 
-static openkv *open_store(int create)
+static struct openkv *open_store(int create)
 {
-    okv_options options;
-    openkv *s = NULL;
+    struct okv_options options;
+    struct openkv *s = NULL;
     options.create_if_missing = create;
     options.tail_policy = OKV_TAIL_STRICT;
     options.sync_policy = OKV_SYNC_MANUAL;
@@ -98,7 +98,7 @@ static void remove_bench_file(void)
 /* Fills a new store with count PUT records, not timed. */
 static void populate(unsigned count)
 {
-    openkv *s;
+    struct openkv *s;
 
     remove_bench_file();
     s = open_store(1);
@@ -112,7 +112,7 @@ static void populate(unsigned count)
 
 static bench_result bench_put_sequential(unsigned count)
 {
-    openkv *s;
+    struct openkv *s;
     double start;
     double elapsed;
 
@@ -148,7 +148,7 @@ static bench_result bench_put_100k(void)
 
 static bench_result bench_replay(unsigned count)
 {
-    openkv *s;
+    struct openkv *s;
     double start;
     double elapsed;
     long long checksum;
@@ -179,7 +179,7 @@ static bench_result bench_replay_100k(void)
 static bench_result bench_lookup(int hit)
 {
     enum { N = 100000 };
-    openkv *s;
+    struct openkv *s;
     long long checksum = 0;
     double start;
     double elapsed;
@@ -221,7 +221,7 @@ static bench_result bench_get_miss_100k(void)
 static bench_result bench_remove_compact(void)
 {
     enum { N = 100000 };
-    openkv *s;
+    struct openkv *s;
     double start;
     double elapsed;
     long long checksum;
@@ -248,7 +248,7 @@ static bench_result bench_remove_compact(void)
 static bench_result bench_sync(void)
 {
     enum { SYNCS = 100 };
-    openkv *s;
+    struct openkv *s;
     double elapsed = 0.0;
     long long checksum;
 

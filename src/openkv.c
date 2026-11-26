@@ -65,7 +65,7 @@ static void *okv_test_malloc(size_t size)
 
 struct openkv {
     hashmap *map;
-    okv_options options;
+    struct okv_options options;
     char *path;
     okv_file file;
     int file_open;
@@ -74,7 +74,7 @@ struct openkv {
     int poisoned;
 };
 
-const char *okv_status_string(okv_status status)
+const char *okv_status_string(enum okv_status status)
 {
     switch (status) {
     case OKV_OK:
@@ -96,7 +96,7 @@ const char *okv_status_string(okv_status status)
     }
 }
 
-static okv_status map_status(hm_status status)
+static enum okv_status map_status(hm_status status)
 {
     switch (status) {
     case HM_OK:
@@ -114,7 +114,7 @@ static okv_status map_status(hm_status status)
     }
 }
 
-static okv_status copy_path(const char *path, char **out_path)
+static enum okv_status copy_path(const char *path, char **out_path)
 {
     size_t length = strlen(path);
     char *copy;
@@ -132,7 +132,7 @@ static okv_status copy_path(const char *path, char **out_path)
 }
 
 /* Returns the key length, or OKV_CAPACITY_OVERFLOW when it is too long. */
-static okv_status key_length_checked(const char *key, uint32_t *out_length)
+static enum okv_status key_length_checked(const char *key, uint32_t *out_length)
 {
     size_t length = 0;
     while (key[length] != '\0') {
@@ -145,19 +145,19 @@ static okv_status key_length_checked(const char *key, uint32_t *out_length)
     return OKV_OK;
 }
 
-static okv_status file_write(openkv *store, uint64_t offset,
-                             const unsigned char *buffer, size_t length)
+static enum okv_status file_write(struct openkv *store, uint64_t offset,
+                                  const unsigned char *buffer, size_t length)
 {
     return store->io->write_all_at(store->io->context, &store->file, offset,
                                    buffer, length);
 }
 
-static okv_status file_truncate(openkv *store, uint64_t length)
+static enum okv_status file_truncate(struct openkv *store, uint64_t length)
 {
     return store->io->truncate(store->io->context, &store->file, length);
 }
 
-static okv_status file_sync(openkv *store)
+static enum okv_status file_sync(struct openkv *store)
 {
     return store->io->sync(store->io->context, &store->file);
 }
@@ -166,16 +166,16 @@ static okv_status file_sync(openkv *store)
  * Reads exactly length bytes unless the file ends first. complete is set to 1
  * only when every byte was read. Short reads from the adapter are retried.
  */
-static okv_status read_exact(openkv *store, uint64_t offset,
-                             unsigned char *buffer, size_t length,
-                             int *complete)
+static enum okv_status read_exact(struct openkv *store, uint64_t offset,
+                                  unsigned char *buffer, size_t length,
+                                  int *complete)
 {
     size_t got = 0;
 
     *complete = 0;
     while (got < length) {
         size_t more = 0;
-        okv_status status = store->io->read_at(
+        enum okv_status status = store->io->read_at(
             store->io->context, &store->file, offset + (uint64_t)got,
             buffer + got, length - got, &more);
         if (status != OKV_OK || more > length - got) {
@@ -191,14 +191,15 @@ static okv_status read_exact(openkv *store, uint64_t offset,
 }
 
 /* Encodes one record into a newly allocated buffer owned by the caller. */
-static okv_status build_record(const char *key, uint32_t key_len, uint8_t type,
-                               int32_t value, unsigned char **out_record,
-                               size_t *out_size)
+static enum okv_status build_record(const char *key, uint32_t key_len,
+                                    uint8_t type, int32_t value,
+                                    unsigned char **out_record,
+                                    size_t *out_size)
 {
     size_t size = 0;
     size_t encoded = 0;
     unsigned char *record;
-    okv_status status = okv_record_total_size(key_len, &size);
+    enum okv_status status = okv_record_total_size(key_len, &size);
 
     if (status != OKV_OK) {
         return status;
@@ -222,7 +223,7 @@ static okv_status build_record(const char *key, uint32_t key_len, uint8_t type,
  * Replays records from the file into the map. Strict policy fails on the first
  * invalid record. Repair policy truncates the file at the first invalid record.
  */
-static okv_status replay(openkv *store, uint64_t file_size)
+static enum okv_status replay(struct openkv *store, uint64_t file_size)
 {
     uint64_t offset = OKV_HEADER_SIZE;
     uint64_t valid_end = OKV_HEADER_SIZE;
@@ -236,7 +237,7 @@ static okv_status replay(openkv *store, uint64_t file_size)
         size_t body_len;
         unsigned char *body;
         int complete = 0;
-        okv_status status;
+        enum okv_status status;
         uint32_t crc;
         uint32_t stored_crc;
         hm_status hs;
@@ -322,12 +323,14 @@ static okv_status replay(openkv *store, uint64_t file_size)
     return OKV_OK;
 }
 
-static okv_status open_store(const char *path, const okv_options *options,
-                             openkv **out_store, const okv_io_ops *io)
+static enum okv_status open_store(const char *path,
+                                  const struct okv_options *options,
+                                  struct openkv **out_store,
+                                  const okv_io_ops *io)
 {
-    okv_options parsed;
-    openkv *store = NULL;
-    okv_status status = OKV_OK;
+    struct okv_options parsed;
+    struct openkv *store = NULL;
+    enum okv_status status = OKV_OK;
     okv_open_mode mode;
     int created = 0;
     char *resolved = NULL;
@@ -469,21 +472,23 @@ fail:
     return status;
 }
 
-okv_status okv_open(const char *path, const okv_options *options,
-                    openkv **out_store)
+enum okv_status okv_open(const char *path, const struct okv_options *options,
+                         struct openkv **out_store)
 {
     return open_store(path, options, out_store, okv_platform_io_ops());
 }
 
 #ifdef OPENKV_TESTING
-okv_status okv_open_with_ops(const char *path, const okv_options *options,
-                             openkv **out_store, const okv_io_ops *io)
+enum okv_status okv_open_with_ops(const char *path,
+                                  const struct okv_options *options,
+                                  struct openkv **out_store,
+                                  const okv_io_ops *io)
 {
     return open_store(path, options, out_store, io);
 }
 #endif
 
-void okv_close(openkv *store)
+void okv_close(struct openkv *store)
 {
     if (store == NULL) {
         return;
@@ -497,7 +502,8 @@ void okv_close(openkv *store)
     OKV_FREE(store);
 }
 
-okv_status okv_get(const openkv *store, const char *key, int *out_value)
+enum okv_status okv_get(const struct openkv *store, const char *key,
+                        int *out_value)
 {
     if (store == NULL || key == NULL || out_value == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -511,7 +517,7 @@ okv_status okv_get(const openkv *store, const char *key, int *out_value)
  * unwritten data and cleared the error, so a later sync is not evidence of
  * durability.
  */
-static okv_status sync_after_write(openkv *store)
+static enum okv_status sync_after_write(struct openkv *store)
 {
     if (store->options.sync_policy == OKV_SYNC_EACH_WRITE &&
         file_sync(store) != OKV_OK) {
@@ -521,7 +527,7 @@ static okv_status sync_after_write(openkv *store)
     return OKV_OK;
 }
 
-okv_status okv_put(openkv *store, const char *key, int value)
+enum okv_status okv_put(struct openkv *store, const char *key, int value)
 {
     uint32_t key_len = 0;
     unsigned char *record = NULL;
@@ -530,7 +536,7 @@ okv_status okv_put(openkv *store, const char *key, int value)
     int old_value = 0;
     hm_status hs;
     uint64_t prior_size;
-    okv_status status;
+    enum okv_status status;
 
     if (store == NULL || key == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -569,7 +575,7 @@ okv_status okv_put(openkv *store, const char *key, int value)
 
     prior_size = store->file_size;
     if (file_write(store, prior_size, record, record_size) != OKV_OK) {
-        okv_status truncate_status = file_truncate(store, prior_size);
+        enum okv_status truncate_status = file_truncate(store, prior_size);
         int restored;
 
         if (existed) {
@@ -588,7 +594,7 @@ okv_status okv_put(openkv *store, const char *key, int value)
     return sync_after_write(store);
 }
 
-okv_status okv_remove(openkv *store, const char *key)
+enum okv_status okv_remove(struct openkv *store, const char *key)
 {
     uint32_t key_len = 0;
     unsigned char *record = NULL;
@@ -596,7 +602,7 @@ okv_status okv_remove(openkv *store, const char *key)
     int old_value = 0;
     hm_status hs;
     uint64_t prior_size;
-    okv_status status;
+    enum okv_status status;
 
     if (store == NULL || key == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -646,7 +652,7 @@ okv_status okv_remove(openkv *store, const char *key)
     return sync_after_write(store);
 }
 
-okv_status okv_sync(openkv *store)
+enum okv_status okv_sync(struct openkv *store)
 {
     if (store == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -662,10 +668,10 @@ okv_status okv_sync(openkv *store)
 }
 
 typedef struct {
-    openkv *store;
+    struct openkv *store;
     okv_file *file;
     uint64_t offset;
-    okv_status status;
+    enum okv_status status;
 } compact_context;
 
 static void compact_visit(const char *key, int value, void *context)
@@ -674,7 +680,7 @@ static void compact_visit(const char *key, int value, void *context)
     size_t key_len_size;
     unsigned char *record = NULL;
     size_t record_size = 0;
-    okv_status status;
+    enum okv_status status;
 
     if (ctx->status != OKV_OK) {
         return;
@@ -709,7 +715,8 @@ static void compact_visit(const char *key, int value, void *context)
  * Reopens the original path after a failed replacement so the store keeps a
  * usable handle. If that fails the store is poisoned.
  */
-static okv_status restore_original(openkv *store, const char *temp_path)
+static enum okv_status restore_original(struct openkv *store,
+                                        const char *temp_path)
 {
     int created = 0;
 
@@ -724,7 +731,7 @@ static okv_status restore_original(openkv *store, const char *temp_path)
     return OKV_IO_ERROR;
 }
 
-okv_status okv_compact(openkv *store)
+enum okv_status okv_compact(struct openkv *store)
 {
     const okv_io_ops *io;
     char *temp_path = NULL;
@@ -732,8 +739,8 @@ okv_status okv_compact(openkv *store)
     okv_file temp_file;
     int temp_open = 0;
     int created = 0;
-    okv_status status;
-    okv_status close_status;
+    enum okv_status status;
+    enum okv_status close_status;
     compact_context ctx;
     unsigned char header[OKV_HEADER_SIZE];
     uint64_t compacted_size = 0;
@@ -860,12 +867,13 @@ abort_temp:
     return status;
 }
 
-size_t okv_size(const openkv *store)
+size_t okv_size(const struct openkv *store)
 {
     return store == NULL ? 0 : hm_size(store->map);
 }
 
-okv_status okv_foreach(const openkv *store, okv_visit_fn visit, void *context)
+enum okv_status okv_foreach(const struct openkv *store, okv_visit_fn visit,
+                            void *context)
 {
     if (store == NULL || visit == NULL) {
         return OKV_INVALID_ARGUMENT;

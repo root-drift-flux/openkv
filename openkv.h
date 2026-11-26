@@ -10,7 +10,7 @@ extern "C" {
 /* Maximum key length in bytes, excluding the terminating NUL byte. */
 #define OKV_MAX_KEY_LENGTH (1024u * 1024u)
 
-typedef enum {
+enum okv_status {
     OKV_OK = 0,
     OKV_NOT_FOUND = 1,
     OKV_INVALID_ARGUMENT = -1,
@@ -18,22 +18,22 @@ typedef enum {
     OKV_IO_ERROR = -3,
     OKV_CORRUPT = -4,
     OKV_CAPACITY_OVERFLOW = -5
-} okv_status;
+};
 
 /* Returns a stable string for a known status, or "unknown status". */
-const char *okv_status_string(okv_status status);
+const char *okv_status_string(enum okv_status status);
 
-typedef enum { OKV_TAIL_STRICT = 0, OKV_TAIL_REPAIR = 1 } okv_tail_policy;
+enum okv_tail_policy { OKV_TAIL_STRICT = 0, OKV_TAIL_REPAIR = 1 };
 
 /* OKV_SYNC_EACH_WRITE: a failed sync after a write poisons the store
  * (okv_sync). */
-typedef enum { OKV_SYNC_MANUAL = 0, OKV_SYNC_EACH_WRITE = 1 } okv_sync_policy;
+enum okv_sync_policy { OKV_SYNC_MANUAL = 0, OKV_SYNC_EACH_WRITE = 1 };
 
-typedef struct {
-    int create_if_missing;       /* 0 = fail if missing, 1 = create */
-    okv_tail_policy tail_policy; /* strict default */
-    okv_sync_policy sync_policy; /* manual default */
-} okv_options;
+struct okv_options {
+    int create_if_missing;            /* 0 = fail if missing, 1 = create */
+    enum okv_tail_policy tail_policy; /* strict default */
+    enum okv_sync_policy sync_policy; /* manual default */
+};
 
 /*
  * Opaque persistent string-to-int store. A store owns its file handle, its
@@ -44,7 +44,7 @@ typedef struct {
  * several, overwrite each other's records, and a put that returned OKV_OK can
  * be lost. Open each file with one store at a time.
  */
-typedef struct openkv openkv;
+struct openkv;
 
 /*
  * Opens a store at path. path must be a nonempty NUL-terminated path. options
@@ -58,14 +58,14 @@ typedef struct openkv openkv;
  * Later operations, including compaction, use that resolved path, so changing
  * the working directory after open does not affect the store.
  */
-okv_status okv_open(const char *path, const okv_options *options,
-                    openkv **out_store);
+enum okv_status okv_open(const char *path, const struct okv_options *options,
+                         struct openkv **out_store);
 
 /*
  * Closes the store and frees all memory it owns. Passing NULL is allowed.
  * Closing does not implicitly sync; call okv_sync first when needed.
  */
-void okv_close(openkv *store);
+void okv_close(struct openkv *store);
 
 /*
  * Inserts or updates a key and appends a PUT record. Keys are NUL-terminated
@@ -73,19 +73,20 @@ void okv_close(openkv *store);
  * is longer than OKV_MAX_KEY_LENGTH. A failed write is rolled back by
  * truncating the log and restoring the map when possible.
  */
-okv_status okv_put(openkv *store, const char *key, int value);
+enum okv_status okv_put(struct openkv *store, const char *key, int value);
 
 /*
  * Looks up key and writes *out_value when found. Returns OKV_NOT_FOUND and
  * leaves *out_value unchanged when absent.
  */
-okv_status okv_get(const openkv *store, const char *key, int *out_value);
+enum okv_status okv_get(const struct openkv *store, const char *key,
+                        int *out_value);
 
 /*
  * Removes an existing key and appends a REMOVE record. Returns OKV_NOT_FOUND
  * without appending a record when the key is absent.
  */
-okv_status okv_remove(openkv *store, const char *key);
+enum okv_status okv_remove(struct openkv *store, const char *key);
 
 /*
  * Flushes the file with the platform durability operation. Calling this on a
@@ -96,7 +97,7 @@ okv_status okv_remove(openkv *store, const char *key);
  * sync the durable contents are unknown, so close the store and reopen the file
  * to see what it holds. A retry does not clear the poison.
  */
-okv_status okv_sync(openkv *store);
+enum okv_status okv_sync(struct openkv *store);
 
 /*
  * Atomically compacts the log to a header plus PUT records for all live
@@ -112,10 +113,10 @@ okv_status okv_sync(openkv *store);
  * temporary file is created exclusively. A symbolic link is removed, and its
  * target is not touched. Do not use <path>.tmp for other data.
  */
-okv_status okv_compact(openkv *store);
+enum okv_status okv_compact(struct openkv *store);
 
 /* Returns the live entry count, or 0 when store is NULL. */
-size_t okv_size(const openkv *store);
+size_t okv_size(const struct openkv *store);
 
 /*
  * Visits every live entry in unspecified order. Keys are borrowed for the
@@ -125,7 +126,8 @@ size_t okv_size(const openkv *store);
 typedef void (*okv_visit_fn)(const char *key, int value, void *context);
 
 /* Returns OKV_INVALID_ARGUMENT when store or visit is NULL. */
-okv_status okv_foreach(const openkv *store, okv_visit_fn visit, void *context);
+enum okv_status okv_foreach(const struct openkv *store, okv_visit_fn visit,
+                            void *context);
 
 #ifdef __cplusplus
 }

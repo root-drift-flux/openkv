@@ -86,7 +86,7 @@ static void visit_totals_fn(const char *key, int value, void *context)
     totals->sum += value;
 }
 
-static void verify_store(const openkv *s, const model *m)
+static void verify_store(const struct openkv *s, const model *m)
 {
     visit_totals totals = { 0, 0 };
     long long expected_sum = 0;
@@ -94,7 +94,7 @@ static void verify_store(const openkv *s, const model *m)
     CHECK(okv_size(s) == model_count(m));
     for (int i = 0; i < KEY_COUNT; i++) {
         int value = 424242;
-        okv_status st = okv_get(s, KEYS[i], &value);
+        enum okv_status st = okv_get(s, KEYS[i], &value);
         if (m->present[i]) {
             CHECK(st == OKV_OK);
             CHECK(value == m->value[i]);
@@ -144,11 +144,12 @@ static void free_bytes(bytes b)
     free(b.data);
 }
 
-static openkv *open_mock(okv_mock_io *io, const char *path, int create,
-                         okv_tail_policy tail, okv_sync_policy sync)
+static struct openkv *open_mock(okv_mock_io *io, const char *path, int create,
+                                enum okv_tail_policy tail,
+                                enum okv_sync_policy sync)
 {
-    okv_options options;
-    openkv *s = NULL;
+    struct okv_options options;
+    struct openkv *s = NULL;
     options.create_if_missing = create;
     options.tail_policy = tail;
     options.sync_policy = sync;
@@ -404,11 +405,12 @@ static bytes build_golden(void)
 {
     okv_mock_io io;
     okv_mock_init(&io);
-    openkv *s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    struct openkv *s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
     for (size_t i = 0; i < GOLDEN_COUNT; i++) {
-        okv_status st = GOLDEN[i].is_remove
-                            ? okv_remove(s, KEYS[GOLDEN[i].key])
-                            : okv_put(s, KEYS[GOLDEN[i].key], GOLDEN[i].value);
+        enum okv_status st =
+            GOLDEN[i].is_remove
+                ? okv_remove(s, KEYS[GOLDEN[i].key])
+                : okv_put(s, KEYS[GOLDEN[i].key], GOLDEN[i].value);
         CHECK(st == OKV_OK);
     }
     CHECK(okv_sync(s) == OKV_OK);
@@ -484,8 +486,8 @@ static void test_golden_fixture(const char *fixture_path)
         CHECK(okv_mock_set_file(&io, MP, generated.data, generated.size));
         model final;
         golden_model(GOLDEN_COUNT, &final);
-        openkv *s = NULL;
-        okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+        struct openkv *s = NULL;
+        struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
         CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) == OKV_OK);
         verify_store(s, &final);
         okv_close(s);
@@ -527,11 +529,13 @@ static int prefix_records_for_length(const size_t *boundaries, size_t length)
     return best;
 }
 
-static void open_expect(okv_mock_io *io, const char *path, okv_tail_policy tail,
-                        okv_status expected, openkv **out)
+static void open_expect(okv_mock_io *io, const char *path,
+                        enum okv_tail_policy tail, enum okv_status expected,
+                        struct openkv **out)
 {
-    okv_options options = { 0, tail, OKV_SYNC_MANUAL };
-    okv_status st = okv_open_with_ops(path, &options, out, okv_mock_ops(io));
+    struct okv_options options = { 0, tail, OKV_SYNC_MANUAL };
+    enum okv_status st =
+        okv_open_with_ops(path, &options, out, okv_mock_ops(io));
     CHECK(st == expected);
     if (expected != OKV_OK) {
         CHECK(*out == NULL);
@@ -549,7 +553,7 @@ static void test_truncation_every_offset(void)
 
     for (size_t length = 0; length <= golden.size; length++) {
         okv_mock_io io;
-        openkv *s = NULL;
+        struct openkv *s = NULL;
         model m;
         int k = prefix_records_for_length(boundaries, length);
         okv_mock_init(&io);
@@ -593,7 +597,7 @@ static void test_every_single_bit_flip(void)
     for (size_t pos = 0; pos < golden.size; pos++) {
         for (int bit = 0; bit < 8; bit++) {
             okv_mock_io io;
-            openkv *s = NULL;
+            struct openkv *s = NULL;
             model m;
             unsigned char *damaged = malloc(golden.size);
             size_t record = 0;
@@ -686,7 +690,7 @@ static void test_crafted_invalid_records(void)
 
     for (size_t c = 0; c < 6; c++) {
         okv_mock_io io;
-        openkv *s = NULL;
+        struct openkv *s = NULL;
         unsigned char *file = malloc(prefix_len + cases[c].length);
 
         CHECK(file != NULL);
@@ -715,7 +719,7 @@ static void test_crafted_invalid_records(void)
     /* A REMOVE of an absent key is a valid no-op during replay. */
     {
         okv_mock_io io;
-        openkv *s = NULL;
+        struct openkv *s = NULL;
         unsigned char file[128];
         size_t length = 13;
         okv_encode_header(file);
@@ -738,7 +742,7 @@ static void test_crafted_invalid_records(void)
         unsigned char header_variants[4][13];
         for (int v = 0; v < 4; v++) {
             okv_mock_io io;
-            openkv *s = NULL;
+            struct openkv *s = NULL;
             okv_encode_header(header_variants[v]);
             if (v == 0) {
                 header_variants[v][7] = '2';
@@ -763,31 +767,31 @@ static void test_crafted_invalid_records(void)
 
 /* Out-of-range enum values are the point of these negative checks. */
 /* NOLINTBEGIN(clang-analyzer-optin.core.EnumCastOutOfRange) */
-static okv_tail_policy invalid_tail_policy(void)
+static enum okv_tail_policy invalid_tail_policy(void)
 {
-    return (okv_tail_policy)7;
+    return (enum okv_tail_policy)7;
 }
 
-static okv_sync_policy invalid_sync_policy(void)
+static enum okv_sync_policy invalid_sync_policy(void)
 {
-    return (okv_sync_policy)9;
+    return (enum okv_sync_policy)9;
 }
 
-static okv_status invalid_status(void)
+static enum okv_status invalid_status(void)
 {
-    return (okv_status)99;
+    return (enum okv_status)99;
 }
 /* NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange) */
 
 static void test_open_and_create(void)
 {
     okv_mock_io io;
-    openkv *s = NULL;
-    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    okv_options no_create = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    okv_options bad = { 2, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    okv_options bad_tail = { 0, invalid_tail_policy(), OKV_SYNC_MANUAL };
-    okv_options bad_sync = { 0, OKV_TAIL_STRICT, invalid_sync_policy() };
+    struct openkv *s = NULL;
+    struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct okv_options no_create = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct okv_options bad = { 2, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct okv_options bad_tail = { 0, invalid_tail_policy(), OKV_SYNC_MANUAL };
+    struct okv_options bad_sync = { 0, OKV_TAIL_STRICT, invalid_sync_policy() };
     const okv_io_ops *ops;
 
     okv_mock_init(&io);
@@ -857,12 +861,12 @@ static void test_open_and_create(void)
 static void test_repair_then_put(void)
 {
     okv_mock_io io;
-    openkv *s = NULL;
+    struct openkv *s = NULL;
     unsigned char file[13 + 18 + 5];
     size_t length = 0;
     model m;
     bytes before;
-    okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+    struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
 
     okv_encode_header(file);
     length = 13;
@@ -918,10 +922,10 @@ static void test_short_reads(void)
     k = prefix_records_for_length(boundaries, torn);
     for (size_t chunk = 1; chunk <= 7; chunk++) {
         okv_mock_io io;
-        openkv *s = NULL;
+        struct openkv *s = NULL;
         model m;
-        okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-        okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+        struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+        struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
 
         okv_mock_init(&io);
         CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
@@ -955,10 +959,10 @@ static void test_open_faults(void)
 {
 
     okv_mock_io io;
-    openkv *s = NULL;
-    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
-    okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct openkv *s = NULL;
+    struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
+    struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
 
     /* Open itself fails: IO_ERROR and no store. */
     okv_mock_init(&io);
@@ -1076,9 +1080,9 @@ static void reset_hooks(void)
 static void test_resolve_faults(void)
 {
     okv_mock_io io;
-    openkv *s = NULL;
-    okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct openkv *s = NULL;
+    struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+    struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     bytes before;
 
     /* Existing file: resolution fails, the file is kept and closed. */
@@ -1119,7 +1123,7 @@ static void test_resolve_faults(void)
 static void test_put_remove_faults(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes before;
     bytes after;
@@ -1250,7 +1254,7 @@ static void test_put_remove_faults(void)
 static void test_remove_rollback_poison(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     unsigned long writes;
     unsigned long opens;
     int value = 0;
@@ -1287,7 +1291,7 @@ static void test_remove_rollback_poison(void)
 static void test_sync_each_write(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes before;
     int value = 0;
@@ -1361,7 +1365,7 @@ static void test_sync_each_write(void)
 static void test_sync_failure_poisons(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     unsigned long syncs;
     int value = 0;
@@ -1402,9 +1406,9 @@ static void test_allocation_sweeps(void)
     for (int hook = 0; hook < 2; hook++) {
         for (size_t i = 0; i < 64; i++) {
             okv_mock_io io;
-            openkv *s = NULL;
-            okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-            okv_status st;
+            struct openkv *s = NULL;
+            struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+            enum okv_status st;
             model m;
 
             okv_mock_init(&io);
@@ -1433,14 +1437,14 @@ static void test_allocation_sweeps(void)
     /* Sweep put of a new key over both allocators. */
     for (int hook = 0; hook < 2; hook++) {
         okv_mock_io io;
-        openkv *s;
+        struct openkv *s;
         size_t i;
         okv_mock_init(&io);
         s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
         CHECK(okv_put(s, "alpha", 1) == OKV_OK);
         for (i = 0; i < 64; i++) {
             bytes before = snapshot(&io, MP);
-            okv_status st;
+            enum okv_status st;
             if (hook == 0) {
                 okv_test_fail_allocation_after(i);
             } else {
@@ -1472,9 +1476,9 @@ static void test_allocation_sweeps(void)
 /* Compaction                                                          */
 /* ------------------------------------------------------------------ */
 
-static void build_compact_store(okv_mock_io *io, openkv **out, model *m)
+static void build_compact_store(okv_mock_io *io, struct openkv **out, model *m)
 {
-    openkv *s = open_mock(io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    struct openkv *s = open_mock(io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
     CHECK(okv_put(s, "alpha", 1) == OKV_OK);
     CHECK(okv_put(s, "beta", 2) == OKV_OK);
     CHECK(okv_put(s, "gamma", 3) == OKV_OK);
@@ -1491,7 +1495,7 @@ static void build_compact_store(okv_mock_io *io, openkv **out, model *m)
 static void test_compact_basic(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes b;
     okv_mock_init(&io);
@@ -1533,7 +1537,7 @@ static void test_compact_basic(void)
 static void test_attribute_faults(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes original;
     uint32_t mode = 0;
@@ -1617,7 +1621,7 @@ static long log_first_after(const okv_mock_io *io, okv_mock_op op,
 static void test_compact_temp_sync_order(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     long last_write;
     long sync;
@@ -1648,7 +1652,7 @@ static void test_compact_temp_sync_order(void)
 static void test_compact_parent_sync(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     long replace;
     long parent;
@@ -1694,7 +1698,7 @@ static void test_compact_parent_sync(void)
 static void test_compact_reopen_poison(void)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes compacted;
     unsigned long writes;
@@ -1739,7 +1743,7 @@ static void test_compact_leftover_temp(void)
 {
     static const unsigned char junk[] = "stale temp bytes";
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     bytes b;
 
@@ -1773,12 +1777,12 @@ static void test_compact_fault_sweep(void)
     for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
         for (unsigned long n = 1; n < 64; n++) {
             okv_mock_io io;
-            openkv *s;
+            struct openkv *s;
             model m;
             bytes original;
             int post_replace;
-            okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-            okv_status st;
+            struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
+            enum okv_status st;
 
             okv_mock_init(&io);
             build_compact_store(&io, &s, &m);
@@ -1832,10 +1836,10 @@ static void test_compact_allocation_sweep(void)
 {
     for (size_t i = 0; i < 64; i++) {
         okv_mock_io io;
-        openkv *s;
+        struct openkv *s;
         model m;
         bytes before;
-        okv_status st;
+        enum okv_status st;
 
         okv_mock_init(&io);
         build_compact_store(&io, &s, &m);
@@ -1877,7 +1881,7 @@ static uint32_t xorshift(uint32_t *state)
 static void test_random_model(uint32_t seed)
 {
     okv_mock_io io;
-    openkv *s;
+    struct openkv *s;
     model m;
     uint32_t state = seed;
 
@@ -1894,7 +1898,7 @@ static void test_random_model(uint32_t seed)
             m.present[k] = 1;
             m.value[k] = v;
         } else if (op < 75) {
-            okv_status st = okv_remove(s, KEYS[k]);
+            enum okv_status st = okv_remove(s, KEYS[k]);
             if (m.present[k]) {
                 CHECK(st == OKV_OK);
                 m.present[k] = 0;

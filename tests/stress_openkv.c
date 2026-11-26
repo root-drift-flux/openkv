@@ -60,8 +60,8 @@ static uint32_t next_random(uint32_t *state)
     return x;
 }
 
-static void verify_all(const openkv *s, char keys[][32], const int present[],
-                       const int expected[])
+static void verify_all(const struct openkv *s, char keys[][32],
+                       const int present[], const int expected[])
 {
     size_t model_size = 0;
     long long model_sum = 0;
@@ -69,7 +69,7 @@ static void verify_all(const openkv *s, char keys[][32], const int present[],
 
     for (unsigned i = 0; i < STRESS_KEY_COUNT; i++) {
         int value = 0x13572468;
-        okv_status status = okv_get(s, keys[i], &value);
+        enum okv_status status = okv_get(s, keys[i], &value);
         if (present[i]) {
             CHECK(status == OKV_OK);
             CHECK(value == expected[i]);
@@ -109,10 +109,10 @@ static int parse_steps(const char *text, unsigned long *out_steps)
     return 0;
 }
 
-static openkv *open_store(const char *path, int create)
+static struct openkv *open_store(const char *path, int create)
 {
-    okv_options options;
-    openkv *s = NULL;
+    struct okv_options options;
+    struct openkv *s = NULL;
     options.create_if_missing = create;
     options.tail_policy = OKV_TAIL_STRICT;
     options.sync_policy = OKV_SYNC_MANUAL;
@@ -131,7 +131,7 @@ int main(int argc, char **argv)
     static int present[STRESS_KEY_COUNT];
     static int expected[STRESS_KEY_COUNT];
     uint32_t random_state;
-    openkv *s;
+    struct openkv *s;
 
     if (argc > 4) {
         fprintf(stderr, "usage: %s [seed [steps [directory]]]\n", argv[0]);
@@ -173,7 +173,7 @@ int main(int argc, char **argv)
             present[index] = 1;
             expected[index] = value;
         } else if (operation < 65) {
-            okv_status status = okv_remove(s, keys[index]);
+            enum okv_status status = okv_remove(s, keys[index]);
             if (present[index]) {
                 CHECK(status == OKV_OK);
                 present[index] = 0;
@@ -182,7 +182,7 @@ int main(int argc, char **argv)
             }
         } else if (operation < 85) {
             int value = 0x13572468;
-            okv_status status = okv_get(s, keys[index], &value);
+            enum okv_status status = okv_get(s, keys[index], &value);
             if (present[index]) {
                 CHECK(status == OKV_OK);
                 CHECK(value == expected[index]);

@@ -33,9 +33,9 @@
 
 /* An out-of-range status is the point of this check. */
 /* NOLINTBEGIN(clang-analyzer-optin.core.EnumCastOutOfRange) */
-static okv_status invalid_status(void)
+static enum okv_status invalid_status(void)
 {
-    return (okv_status)42;
+    return (enum okv_status)42;
 }
 /* NOLINTEND(clang-analyzer-optin.core.EnumCastOutOfRange) */
 
@@ -117,18 +117,19 @@ static int file_exists(const char *path)
     return 1;
 }
 
-static okv_options default_options(void)
+static struct okv_options default_options(void)
 {
-    okv_options options;
+    struct okv_options options;
     options.create_if_missing = 0;
     options.tail_policy = OKV_TAIL_STRICT;
     options.sync_policy = OKV_SYNC_MANUAL;
     return options;
 }
 
-static openkv *open_ok(const char *path, const okv_options *options)
+static struct openkv *open_ok(const char *path,
+                              const struct okv_options *options)
 {
-    openkv *s = NULL;
+    struct openkv *s = NULL;
     CHECK(okv_open(path, options, &s) == OKV_OK);
     CHECK(s != NULL);
     return s;
@@ -149,14 +150,14 @@ static void visit_totals(const char *key, int value, void *context)
     }
 }
 
-static void expect_value(const openkv *s, const char *key, int expected)
+static void expect_value(const struct openkv *s, const char *key, int expected)
 {
     int value = 0;
     CHECK(okv_get(s, key, &value) == OKV_OK);
     CHECK(value == expected);
 }
 
-static void expect_absent(const openkv *s, const char *key)
+static void expect_absent(const struct openkv *s, const char *key)
 {
     int value = 777;
     CHECK(okv_get(s, key, &value) == OKV_NOT_FOUND);
@@ -166,9 +167,9 @@ static void expect_absent(const openkv *s, const char *key)
 static void test_arguments_and_statuses(void)
 {
     char path[512];
-    openkv *s = NULL;
-    okv_options create = default_options();
-    okv_options bad = default_options();
+    struct openkv *s = NULL;
+    struct okv_options create = default_options();
+    struct okv_options bad = default_options();
 
     make_path(path, sizeof(path), "args");
     remove_test_files(path);
@@ -206,9 +207,9 @@ static void test_arguments_and_statuses(void)
 static void test_basic_round_trip(void)
 {
     char path[512];
-    openkv *s;
-    okv_options create = default_options();
-    okv_options no_create = default_options();
+    struct openkv *s;
+    struct okv_options create = default_options();
+    struct okv_options no_create = default_options();
     totals t = { 0, 0 };
     int value = 0;
 
@@ -253,8 +254,8 @@ static void test_basic_round_trip(void)
 static void test_sync_each_write(void)
 {
     char path[512];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
 
     make_path(path, sizeof(path), "each");
     remove_test_files(path);
@@ -282,8 +283,8 @@ static void test_compaction_real_file(void)
     char path[512];
     char tmp[520];
     char key[32];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     long expected;
     totals t = { 0, 0 };
 
@@ -349,9 +350,9 @@ static void test_compaction_real_file(void)
 static void test_recovery_on_real_file(void)
 {
     char path[512];
-    openkv *s;
-    okv_options strict = default_options();
-    okv_options repair = default_options();
+    struct openkv *s;
+    struct okv_options strict = default_options();
+    struct okv_options repair = default_options();
     static const unsigned char valid_prefix[] = {
         'O',
         'P',
@@ -417,8 +418,8 @@ static void test_recovery_on_real_file(void)
 static void test_io_failure_paths(void)
 {
     char path[512];
-    openkv *s = NULL;
-    okv_options create = default_options();
+    struct openkv *s = NULL;
+    struct okv_options create = default_options();
 
     /* A missing parent directory is an I/O error, not NOT_FOUND. */
     snprintf(path, sizeof(path), "%s/okv-api-no-such-dir/x.kv", test_dir);
@@ -460,8 +461,8 @@ static unsigned char *read_all(const char *path, size_t *out_size)
 static void test_create_over_existing_store(void)
 {
     char path[512];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     unsigned char *before;
     unsigned char *after;
     size_t before_size = 0;
@@ -497,8 +498,8 @@ static void test_utf8_path(void)
 {
 
     char path[512];
-    openkv *s;
-    okv_options create = default_options();
+    struct openkv *s;
+    struct okv_options create = default_options();
 
     /* A UTF-8 file name: native UTF-8 on POSIX, converted to UTF-16 on Windows.
      */
@@ -519,8 +520,8 @@ static void test_utf8_path(void)
 static void test_key_limits(void)
 {
     char path[512];
-    openkv *s;
-    okv_options create = default_options();
+    struct openkv *s;
+    struct okv_options create = default_options();
     char *key = malloc((size_t)OKV_MAX_KEY_LENGTH + 2u);
     int value = 0;
 
@@ -562,8 +563,8 @@ static void test_model_on_real_file(uint32_t seed)
     static const char *const names[8] = { "k0", "k1", "k2", "k3",
                                           "k4", "k5", "k6", "" };
     char path[512];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     int present[8] = { 0 };
     int expected[8] = { 0 };
     uint32_t state = seed;
@@ -583,7 +584,7 @@ static void test_model_on_real_file(uint32_t seed)
             present[k] = 1;
             expected[k] = v;
         } else if (op < 75) {
-            okv_status st = okv_remove(s, names[k]);
+            enum okv_status st = okv_remove(s, names[k]);
             CHECK(st == (present[k] ? OKV_OK : OKV_NOT_FOUND));
             present[k] = 0;
         } else if (op < 85) {
@@ -644,8 +645,8 @@ static void test_relative_path_after_chdir(void)
     static const char unrelated[] = "unrelated";
     char saved[4096];
     char key[32];
-    openkv *s;
-    okv_options create = default_options();
+    struct openkv *s;
+    struct okv_options create = default_options();
     long before;
 
     CHECK(getcwd(saved, sizeof(saved)) != NULL);
@@ -734,8 +735,8 @@ static int find_store_descriptors(const char *path, int *out_count,
 static void test_store_descriptor_cloexec(void)
 {
     char path[512];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     int count = 0;
     int cloexec = 0;
 
@@ -765,8 +766,8 @@ static void test_permissions_kept_by_compaction(void)
 {
     static const mode_t modes[2] = { 0600, 0640 };
     char path[512];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     struct stat info;
     mode_t old_umask;
 
@@ -809,8 +810,8 @@ static void test_compaction_reserved_temp_name(void)
     char tmp[520];
     char victim[512];
     char key[32];
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     static const char victim_name[] = "okv-api-victim.kv";
 
     make_path(path, sizeof(path), "reserved");
@@ -864,8 +865,8 @@ static void test_special_files_refused(void)
 {
     char path[512];
     struct stat info;
-    okv_options create = default_options();
-    openkv *s = NULL;
+    struct okv_options create = default_options();
+    struct openkv *s = NULL;
 
     create.create_if_missing = 1;
 
@@ -905,8 +906,8 @@ static void test_compaction_through_symlink(void)
     struct stat info;
     char link_value[64];
     ssize_t link_length;
-    openkv *s;
-    okv_options options = default_options();
+    struct openkv *s;
+    struct okv_options options = default_options();
     long before;
 
     make_path(target, sizeof(target), "symtarget");

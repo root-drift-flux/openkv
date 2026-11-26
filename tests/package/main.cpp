@@ -7,8 +7,8 @@ extern "C" {
 
 static int run(const char *path)
 {
-    okv_options options;
-    openkv *store = nullptr;
+    struct okv_options options;
+    struct openkv *store = nullptr;
     int value = 0;
     bool failed = false;
 

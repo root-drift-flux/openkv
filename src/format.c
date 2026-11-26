@@ -169,7 +169,7 @@ static int32_t decode_i32(uint32_t raw)
     return -1 - (int32_t)(UINT32_MAX - raw);
 }
 
-okv_status okv_record_total_size(uint32_t key_len, size_t *out_size)
+enum okv_status okv_record_total_size(uint32_t key_len, size_t *out_size)
 {
     if (out_size == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -186,9 +186,10 @@ okv_status okv_record_total_size(uint32_t key_len, size_t *out_size)
     return OKV_OK;
 }
 
-okv_status okv_encode_record(unsigned char *out, size_t capacity, uint8_t type,
-                             const char *key, uint32_t key_len, int32_t value,
-                             size_t *out_size)
+enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
+                                  uint8_t type, const char *key,
+                                  uint32_t key_len, int32_t value,
+                                  size_t *out_size)
 {
     if (out == NULL || key == NULL || out_size == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -203,7 +204,7 @@ okv_status okv_encode_record(unsigned char *out, size_t capacity, uint8_t type,
         return OKV_CAPACITY_OVERFLOW;
     }
     size_t total = 0;
-    okv_status status = okv_record_total_size(key_len, &total);
+    enum okv_status status = okv_record_total_size(key_len, &total);
     if (status != OKV_OK) {
         return status;
     }
@@ -223,7 +224,7 @@ okv_status okv_encode_record(unsigned char *out, size_t capacity, uint8_t type,
     return OKV_OK;
 }
 
-okv_status
+enum okv_status
 okv_decode_record_prefix(const unsigned char in[OKV_RECORD_PREFIX_SIZE],
                          okv_record_info *out)
 {

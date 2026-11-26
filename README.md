@@ -15,8 +15,8 @@ Version: 1.0.0. Public API: `openkv.h`.
 
 int main(void)
 {
-    okv_options options;
-    openkv *store = NULL;
+    struct okv_options options;
+    struct openkv *store = NULL;
     int value = 0;
 
     options.create_if_missing = 1;

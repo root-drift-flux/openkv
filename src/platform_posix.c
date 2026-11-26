@@ -47,7 +47,7 @@ static int okv_posix_retry_open(const char *path, int flags, mode_t mode)
 }
 
 /* Returns OKV_OK only for a regular file. Pipes, devices, and sockets fail. */
-static okv_status okv_posix_require_regular(int fd)
+static enum okv_status okv_posix_require_regular(int fd)
 {
     struct stat info;
     int result;
@@ -61,9 +61,9 @@ static okv_status okv_posix_require_regular(int fd)
     return OKV_OK;
 }
 
-static okv_status okv_posix_open(void *context, const char *path,
-                                 okv_open_mode mode, okv_file *out_file,
-                                 int *out_created)
+static enum okv_status okv_posix_open(void *context, const char *path,
+                                      okv_open_mode mode, okv_file *out_file,
+                                      int *out_created)
 {
     int fd = -1;
     int created = 0;
@@ -113,7 +113,7 @@ static okv_status okv_posix_open(void *context, const char *path,
     return OKV_OK;
 }
 
-static okv_status okv_posix_close(void *context, okv_file *file)
+static enum okv_status okv_posix_close(void *context, okv_file *file)
 {
     (void)context;
     if (file == NULL || file->native < 0) {
@@ -124,9 +124,9 @@ static okv_status okv_posix_close(void *context, okv_file *file)
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_read_at(void *context, okv_file *file,
-                                    uint64_t offset, unsigned char *buffer,
-                                    size_t length, size_t *out_read)
+static enum okv_status okv_posix_read_at(void *context, okv_file *file,
+                                         uint64_t offset, unsigned char *buffer,
+                                         size_t length, size_t *out_read)
 {
     size_t total = 0;
 
@@ -156,10 +156,10 @@ static okv_status okv_posix_read_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_posix_write_all_at(void *context, okv_file *file,
-                                         uint64_t offset,
-                                         const unsigned char *buffer,
-                                         size_t length)
+static enum okv_status okv_posix_write_all_at(void *context, okv_file *file,
+                                              uint64_t offset,
+                                              const unsigned char *buffer,
+                                              size_t length)
 {
     size_t total = 0;
 
@@ -188,7 +188,7 @@ static okv_status okv_posix_write_all_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_posix_sync(void *context, okv_file *file)
+static enum okv_status okv_posix_sync(void *context, okv_file *file)
 {
     int result;
 
@@ -202,8 +202,8 @@ static okv_status okv_posix_sync(void *context, okv_file *file)
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_truncate(void *context, okv_file *file,
-                                     uint64_t length)
+static enum okv_status okv_posix_truncate(void *context, okv_file *file,
+                                          uint64_t length)
 {
     int result;
 
@@ -220,8 +220,8 @@ static okv_status okv_posix_truncate(void *context, okv_file *file,
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_size(void *context, okv_file *file,
-                                 uint64_t *out_size)
+static enum okv_status okv_posix_size(void *context, okv_file *file,
+                                      uint64_t *out_size)
 {
     struct stat info;
     int result;
@@ -240,8 +240,8 @@ static okv_status okv_posix_size(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_posix_replace(void *context, const char *from,
-                                    const char *to)
+static enum okv_status okv_posix_replace(void *context, const char *from,
+                                         const char *to)
 {
     (void)context;
     if (from == NULL || to == NULL) {
@@ -250,7 +250,7 @@ static okv_status okv_posix_replace(void *context, const char *from,
     return rename(from, to) == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_remove(void *context, const char *path)
+static enum okv_status okv_posix_remove(void *context, const char *path)
 {
     (void)context;
     if (path == NULL) {
@@ -259,7 +259,7 @@ static okv_status okv_posix_remove(void *context, const char *path)
     return unlink(path) == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_sync_parent(void *context, const char *path)
+static enum okv_status okv_posix_sync_parent(void *context, const char *path)
 {
     const char *slash;
     char *directory = NULL;
@@ -299,8 +299,8 @@ static okv_status okv_posix_sync_parent(void *context, const char *path)
     return (sync_result == 0 && close_result == 0) ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_get_attributes(void *context, okv_file *file,
-                                           okv_attributes *out_attributes)
+static enum okv_status okv_posix_get_attributes(void *context, okv_file *file,
+                                                okv_attributes *out_attributes)
 {
     struct stat info;
     int result;
@@ -321,8 +321,9 @@ static okv_status okv_posix_get_attributes(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static okv_status okv_posix_set_attributes(void *context, okv_file *file,
-                                           const okv_attributes *attributes)
+static enum okv_status
+okv_posix_set_attributes(void *context, okv_file *file,
+                         const okv_attributes *attributes)
 {
     struct stat info;
     mode_t mode;
@@ -352,8 +353,8 @@ static okv_status okv_posix_set_attributes(void *context, okv_file *file,
     return fchmod(fd, mode) == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static okv_status okv_posix_resolve(void *context, const char *path,
-                                    char **out_path)
+static enum okv_status okv_posix_resolve(void *context, const char *path,
+                                         char **out_path)
 {
     char *resolved;
 

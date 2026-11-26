@@ -153,15 +153,15 @@ static void fz_parse(const unsigned char *data, size_t size, fz_model *m)
     m->complete = m->valid_end == size;
 }
 
-static void check_store_matches(const openkv *s, const unsigned char *data,
-                                const fz_model *m)
+static void check_store_matches(const struct openkv *s,
+                                const unsigned char *data, const fz_model *m)
 {
     size_t present = 0;
     for (size_t i = 0; i < m->count; i++) {
         const fz_entry *e = &m->entries[i];
         char *key = malloc(e->key_len + 1);
         int value = 0x2468ACE;
-        okv_status st;
+        enum okv_status st;
         FUZZ_CHECK(key != NULL);
         memcpy(key, data + e->key_offset, e->key_len);
         key[e->key_len] = '\0';
@@ -182,10 +182,10 @@ static void check_store_matches(const openkv *s, const unsigned char *data,
 static void fuzz_recovery(const unsigned char *data, size_t size, int repair)
 {
     okv_mock_io io;
-    okv_options options;
-    openkv *s = NULL;
+    struct okv_options options;
+    struct openkv *s = NULL;
     fz_model m;
-    okv_status st;
+    enum okv_status st;
 
     fz_parse(data, size, &m);
     okv_mock_init(&io);
@@ -247,8 +247,8 @@ static void fuzz_operations(const unsigned char *data, size_t size,
                             int sync_each_write)
 {
     okv_mock_io io;
-    okv_options options;
-    openkv *s = NULL;
+    struct okv_options options;
+    struct openkv *s = NULL;
     fz_ops_model model;
     unsigned char *expected = NULL;
     size_t expected_length = 0;
@@ -299,7 +299,7 @@ static void fuzz_operations(const unsigned char *data, size_t size,
                 append_bytes(expected, &expected_length, record, record_size);
             }
         } else if (op < 5) {
-            okv_status st = okv_remove(s, FZ_KEYS[k]);
+            enum okv_status st = okv_remove(s, FZ_KEYS[k]);
             if (model.present[k]) {
                 FUZZ_CHECK(st == OKV_OK);
                 model.present[k] = 0;
@@ -332,7 +332,7 @@ static void fuzz_operations(const unsigned char *data, size_t size,
 
         {
             int value_read = 0;
-            okv_status st = okv_get(s, FZ_KEYS[k], &value_read);
+            enum okv_status st = okv_get(s, FZ_KEYS[k], &value_read);
             if (model.present[k]) {
                 FUZZ_CHECK(st == OKV_OK && value_read == model.value[k]);
             } else {
@@ -368,7 +368,7 @@ static void fuzz_operations(const unsigned char *data, size_t size,
         size_t present = 0;
         for (int i = 0; i < 16; i++) {
             int value_read = 0;
-            okv_status st = okv_get(s, FZ_KEYS[i], &value_read);
+            enum okv_status st = okv_get(s, FZ_KEYS[i], &value_read);
             if (model.present[i]) {
                 FUZZ_CHECK(st == OKV_OK && value_read == model.value[i]);
                 present++;
