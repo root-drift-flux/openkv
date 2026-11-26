@@ -184,6 +184,11 @@ static void test_arguments_and_statuses(void)
     CHECK(okv_status_string(OKV_OK) != NULL);
     CHECK(strcmp(okv_status_string(OKV_NOT_FOUND), "not found") == 0);
     CHECK(strcmp(okv_status_string(OKV_IO_ERROR), "I/O error") == 0);
+    CHECK(strcmp(okv_status_string(OKV_INVALID_ARGUMENT), "invalid argument") ==
+          0);
+    CHECK(strcmp(okv_status_string(OKV_OUT_OF_MEMORY), "out of memory") == 0);
+    CHECK(strcmp(okv_status_string(OKV_CAPACITY_OVERFLOW),
+                 "capacity overflow") == 0);
     CHECK(strcmp(okv_status_string(invalid_status()), "unknown status") == 0);
 
     /* Missing file without creation: NOT_FOUND, and no file is created. */
@@ -205,6 +210,7 @@ static void test_basic_round_trip(void)
     okv_options create = default_options();
     okv_options no_create = default_options();
     totals t = { 0, 0 };
+    int value = 0;
 
     make_path(path, sizeof(path), "basic");
     remove_test_files(path);
@@ -228,6 +234,11 @@ static void test_basic_round_trip(void)
     CHECK(t.count == 3 && t.sum == -20 + 5 + 66);
     CHECK(okv_foreach(s, visit_totals, NULL) == OKV_OK);
     CHECK(okv_foreach(s, NULL, &t) == OKV_INVALID_ARGUMENT);
+    value = -7;
+    CHECK(okv_get(s, NULL, &value) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_get(s, "two", NULL) == OKV_INVALID_ARGUMENT);
+    CHECK(okv_get(NULL, "two", &value) == OKV_INVALID_ARGUMENT);
+    CHECK(value == -7);
     okv_close(s);
 
     no_create.create_if_missing = 0;
