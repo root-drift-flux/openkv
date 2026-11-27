@@ -16,9 +16,9 @@ option(OPENKV_BUILD_STRESS "Build the long-running randomized stress test" OFF)
 option(OPENKV_BUILD_BENCHMARKS "Build the benchmark runner" OFF)
 option(OPENKV_BUILD_FUZZER "Build the libFuzzer harness (requires Clang)" OFF)
 option(OPENKV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-option(OPENKV_USE_FETCHCONTENT "Fetch the pinned openhash v1.1.0 source instead of using an installed package" OFF)
+option(OPENKV_USE_FETCHCONTENT "Fetch the pinned openhash v2.0.0 source instead of using an installed package" OFF)
 set(OPENKV_OPENHASH_SOURCE_DIR "" CACHE PATH
-    "Path to the pinned openhash v1.1.0 source tree used by the test and fuzzer builds")
+    "Path to the pinned openhash v2.0.0 source tree used by the test and fuzzer builds")
 
 if(OPENKV_USE_FETCHCONTENT)
     include(FetchContent)
