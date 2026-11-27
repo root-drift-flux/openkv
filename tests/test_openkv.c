@@ -59,12 +59,12 @@ static const char *const KEYS[6] = {
 };
 #define KEY_COUNT 6
 
-typedef struct {
+struct model {
     int present[KEY_COUNT];
     int value[KEY_COUNT];
-} model;
+};
 
-static size_t model_count(const model *m)
+static size_t model_count(const struct model *m)
 {
     size_t count = 0;
     for (int i = 0; i < KEY_COUNT; i++) {
@@ -73,22 +73,22 @@ static size_t model_count(const model *m)
     return count;
 }
 
-typedef struct {
+struct visit_totals {
     size_t count;
     long long sum;
-} visit_totals;
+};
 
 static void visit_totals_fn(const char *key, int value, void *context)
 {
-    visit_totals *totals = context;
+    struct visit_totals *totals = context;
     CHECK(key != NULL);
     totals->count++;
     totals->sum += value;
 }
 
-static void verify_store(const struct openkv *s, const model *m)
+static void verify_store(const struct openkv *s, const struct model *m)
 {
-    visit_totals totals = { 0, 0 };
+    struct visit_totals totals = { 0, 0 };
     long long expected_sum = 0;
 
     CHECK(okv_size(s) == model_count(m));
@@ -109,14 +109,14 @@ static void verify_store(const struct openkv *s, const model *m)
     CHECK(totals.sum == expected_sum);
 }
 
-typedef struct {
+struct bytes {
     unsigned char *data;
     size_t size;
-} bytes;
+};
 
-static bytes snapshot(const okv_mock_io *io, const char *path)
+static struct bytes snapshot(const struct okv_mock_io *io, const char *path)
 {
-    bytes b = { NULL, 0 };
+    struct bytes b = { NULL, 0 };
     const unsigned char *data = NULL;
     size_t size = 0;
     CHECK(okv_mock_get_file(io, path, &data, &size));
@@ -129,8 +129,8 @@ static bytes snapshot(const okv_mock_io *io, const char *path)
     return b;
 }
 
-static void expect_same_bytes(const okv_mock_io *io, const char *path,
-                              bytes expected)
+static void expect_same_bytes(const struct okv_mock_io *io, const char *path,
+                              struct bytes expected)
 {
     const unsigned char *data = NULL;
     size_t size = 0;
@@ -139,13 +139,13 @@ static void expect_same_bytes(const okv_mock_io *io, const char *path,
     CHECK(size == 0 || memcmp(data, expected.data, size) == 0);
 }
 
-static void free_bytes(bytes b)
+static void free_bytes(struct bytes b)
 {
     free(b.data);
 }
 
-static struct openkv *open_mock(okv_mock_io *io, const char *path, int create,
-                                enum okv_tail_policy tail,
+static struct openkv *open_mock(struct okv_mock_io *io, const char *path,
+                                int create, enum okv_tail_policy tail,
                                 enum okv_sync_policy sync)
 {
     struct okv_options options;
@@ -343,7 +343,7 @@ static void test_record_encoding(void)
 
 static void test_record_prefix_decode(void)
 {
-    okv_record_info info;
+    struct okv_record_info info;
     unsigned char prefix[9] = { 0x01, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF };
     CHECK(okv_decode_record_prefix(prefix, &info) == OKV_OK);
     CHECK(info.type == 0x01 && info.key_len == 0 && info.value == -1);
@@ -366,19 +366,19 @@ static void test_record_prefix_decode(void)
 /* Golden log: generated from the store API and compared with a fixture */
 /* ------------------------------------------------------------------ */
 
-typedef struct {
+struct golden_op {
     int is_remove;
     int key;
     int value;
-} golden_op;
+};
 
-static const golden_op GOLDEN[] = {
+static const struct golden_op GOLDEN[] = {
     { 0, 0, 1 },       { 0, 1, -2 }, { 0, 2, 7 },       { 0, 0, 3 },
     { 0, 3, INT_MAX }, { 1, 1, 0 },  { 0, 4, INT_MIN },
 };
 #define GOLDEN_COUNT (sizeof(GOLDEN) / sizeof(GOLDEN[0]))
 
-static void golden_model(size_t applied, model *m)
+static void golden_model(size_t applied, struct model *m)
 {
     memset(m, 0, sizeof(*m));
     for (size_t i = 0; i < applied; i++) {
@@ -401,9 +401,9 @@ static void golden_boundaries(size_t out[GOLDEN_COUNT + 1])
     }
 }
 
-static bytes build_golden(void)
+static struct bytes build_golden(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     okv_mock_init(&io);
     struct openkv *s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
     for (size_t i = 0; i < GOLDEN_COUNT; i++) {
@@ -415,7 +415,7 @@ static bytes build_golden(void)
     }
     CHECK(okv_sync(s) == OKV_OK);
     okv_close(s);
-    bytes b = snapshot(&io, MP);
+    struct bytes b = snapshot(&io, MP);
     okv_mock_destroy(&io);
     return b;
 }
@@ -455,7 +455,7 @@ static unsigned char *read_file(const char *path, size_t *out_size)
 
 static void test_golden_fixture(const char *fixture_path)
 {
-    bytes generated = build_golden();
+    struct bytes generated = build_golden();
     size_t expected_size = OKV_HEADER_SIZE;
     static const unsigned char first_record_prefix[9] = { 0x01, 0x05, 0x00,
                                                           0x00, 0x00, 0x01,
@@ -481,10 +481,10 @@ static void test_golden_fixture(const char *fixture_path)
         free(fixture);
 
         /* Replay the committed fixture and compare with the model. */
-        okv_mock_io io;
+        struct okv_mock_io io;
         okv_mock_init(&io);
         CHECK(okv_mock_set_file(&io, MP, generated.data, generated.size));
-        model final;
+        struct model final;
         golden_model(GOLDEN_COUNT, &final);
         struct openkv *s = NULL;
         struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
@@ -500,7 +500,7 @@ static void test_golden_fixture(const char *fixture_path)
  */
 static int emit_golden(const char *path)
 {
-    bytes generated = build_golden();
+    struct bytes generated = build_golden();
     FILE *f = fopen(path, "wb");
     int ok;
     if (f == NULL) {
@@ -529,7 +529,7 @@ static int prefix_records_for_length(const size_t *boundaries, size_t length)
     return best;
 }
 
-static void open_expect(okv_mock_io *io, const char *path,
+static void open_expect(struct okv_mock_io *io, const char *path,
                         enum okv_tail_policy tail, enum okv_status expected,
                         struct openkv **out)
 {
@@ -547,14 +547,14 @@ static void open_expect(okv_mock_io *io, const char *path,
 
 static void test_truncation_every_offset(void)
 {
-    bytes golden = build_golden();
+    struct bytes golden = build_golden();
     size_t boundaries[GOLDEN_COUNT + 1];
     golden_boundaries(boundaries);
 
     for (size_t length = 0; length <= golden.size; length++) {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s = NULL;
-        model m;
+        struct model m;
         int k = prefix_records_for_length(boundaries, length);
         okv_mock_init(&io);
         CHECK(okv_mock_set_file(&io, MP, golden.data, length));
@@ -590,15 +590,15 @@ static void test_truncation_every_offset(void)
 
 static void test_every_single_bit_flip(void)
 {
-    bytes golden = build_golden();
+    struct bytes golden = build_golden();
     size_t boundaries[GOLDEN_COUNT + 1];
     golden_boundaries(boundaries);
 
     for (size_t pos = 0; pos < golden.size; pos++) {
         for (int bit = 0; bit < 8; bit++) {
-            okv_mock_io io;
+            struct okv_mock_io io;
             struct openkv *s = NULL;
-            model m;
+            struct model m;
             unsigned char *damaged = malloc(golden.size);
             size_t record = 0;
             int in_header = pos < OKV_HEADER_SIZE;
@@ -655,7 +655,7 @@ static void test_crafted_invalid_records(void)
     unsigned char log[256];
     size_t prefix_len;
     size_t rec_len;
-    model m;
+    struct model m;
 
     /* Header plus one valid PUT "alpha"=1 (18 bytes). */
     okv_encode_header(log);
@@ -689,7 +689,7 @@ static void test_crafted_invalid_records(void)
     cases[5].bytes[cases[5].length - 1] ^= 0x80;
 
     for (size_t c = 0; c < 6; c++) {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s = NULL;
         unsigned char *file = malloc(prefix_len + cases[c].length);
 
@@ -718,7 +718,7 @@ static void test_crafted_invalid_records(void)
 
     /* A REMOVE of an absent key is a valid no-op during replay. */
     {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s = NULL;
         unsigned char file[128];
         size_t length = 13;
@@ -741,7 +741,7 @@ static void test_crafted_invalid_records(void)
     {
         unsigned char header_variants[4][13];
         for (int v = 0; v < 4; v++) {
-            okv_mock_io io;
+            struct okv_mock_io io;
             struct openkv *s = NULL;
             okv_encode_header(header_variants[v]);
             if (v == 0) {
@@ -785,14 +785,14 @@ static enum okv_status invalid_status(void)
 
 static void test_open_and_create(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s = NULL;
     struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     struct okv_options no_create = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     struct okv_options bad = { 2, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     struct okv_options bad_tail = { 0, invalid_tail_policy(), OKV_SYNC_MANUAL };
     struct okv_options bad_sync = { 0, OKV_TAIL_STRICT, invalid_sync_policy() };
-    const okv_io_ops *ops;
+    const struct okv_io_ops *ops;
 
     okv_mock_init(&io);
     ops = okv_mock_ops(&io);
@@ -819,7 +819,7 @@ static void test_open_and_create(void)
         static const unsigned char header[13] = { 'O', 'P', 'E', 'N', 'K',
                                                   'V', '0', '1', 1,   0,
                                                   0,   0,   0 };
-        bytes b = snapshot(&io, MP);
+        struct bytes b = snapshot(&io, MP);
         CHECK(b.size == 13);
         CHECK(memcmp(b.data, header, 13) == 0);
         free_bytes(b);
@@ -830,7 +830,7 @@ static void test_open_and_create(void)
     /* Opening the existing file replays it; no_create also succeeds now. */
     CHECK(okv_open_with_ops(MP, &no_create, &s, ops) == OKV_OK);
     {
-        model empty;
+        struct model empty;
         memset(&empty, 0, sizeof(empty));
         verify_store(s, &empty);
     }
@@ -860,12 +860,12 @@ static void test_open_and_create(void)
  */
 static void test_repair_then_put(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s = NULL;
     unsigned char file[13 + 18 + 5];
     size_t length = 0;
-    model m;
-    bytes before;
+    struct model m;
+    struct bytes before;
     struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
 
     okv_encode_header(file);
@@ -913,7 +913,7 @@ static void test_repair_then_put(void)
  */
 static void test_short_reads(void)
 {
-    bytes golden = build_golden();
+    struct bytes golden = build_golden();
     size_t boundaries[GOLDEN_COUNT + 1];
     size_t torn = golden.size - 3;
     int k;
@@ -921,9 +921,9 @@ static void test_short_reads(void)
     golden_boundaries(boundaries);
     k = prefix_records_for_length(boundaries, torn);
     for (size_t chunk = 1; chunk <= 7; chunk++) {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s = NULL;
-        model m;
+        struct model m;
         struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
         struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
 
@@ -946,7 +946,7 @@ static void test_short_reads(void)
         okv_close(s);
         CHECK(okv_mock_file_exists(&io, MP));
         {
-            bytes after = snapshot(&io, MP);
+            struct bytes after = snapshot(&io, MP);
             CHECK(after.size == boundaries[k]);
             free_bytes(after);
         }
@@ -958,7 +958,7 @@ static void test_short_reads(void)
 static void test_open_faults(void)
 {
 
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s = NULL;
     struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     struct okv_options repair = { 0, OKV_TAIL_REPAIR, OKV_SYNC_MANUAL };
@@ -1006,7 +1006,7 @@ static void test_open_faults(void)
 
     /* Replay read fails: IO_ERROR, the file is closed, nothing is returned. */
     {
-        bytes golden = build_golden();
+        struct bytes golden = build_golden();
         okv_mock_init(&io);
         CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
         okv_mock_fail_on(&io, OKV_MOCK_OP_READ, 2, 0, 1);
@@ -1019,7 +1019,7 @@ static void test_open_faults(void)
 
     /* Size query fails. */
     {
-        bytes golden = build_golden();
+        struct bytes golden = build_golden();
         okv_mock_init(&io);
         CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
         okv_mock_fail_on(&io, OKV_MOCK_OP_SIZE, 1, 0, 1);
@@ -1079,11 +1079,11 @@ static void reset_hooks(void)
 /* A path resolution failure at open cleans up like any other open failure. */
 static void test_resolve_faults(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s = NULL;
     struct okv_options create_opts = { 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
     struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
-    bytes before;
+    struct bytes before;
 
     /* Existing file: resolution fails, the file is kept and closed. */
     okv_mock_init(&io);
@@ -1122,11 +1122,11 @@ static void test_resolve_faults(void)
 
 static void test_put_remove_faults(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes before;
-    bytes after;
+    struct model m;
+    struct bytes before;
+    struct bytes after;
     int value;
 
     okv_mock_init(&io);
@@ -1253,7 +1253,7 @@ static void test_put_remove_faults(void)
  */
 static void test_remove_rollback_poison(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
     unsigned long writes;
     unsigned long opens;
@@ -1290,10 +1290,10 @@ static void test_remove_rollback_poison(void)
 
 static void test_sync_each_write(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes before;
+    struct model m;
+    struct bytes before;
     int value = 0;
     unsigned long writes;
 
@@ -1312,7 +1312,7 @@ static void test_sync_each_write(void)
     okv_mock_clear_failures(&io);
     CHECK(okv_get(s, "beta", &value) == OKV_OK && value == 2);
     {
-        bytes after = snapshot(&io, MP);
+        struct bytes after = snapshot(&io, MP);
         CHECK(after.size == before.size + 17u);
         free_bytes(after);
     }
@@ -1364,9 +1364,9 @@ static void test_sync_each_write(void)
  */
 static void test_sync_failure_poisons(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
+    struct model m;
     unsigned long syncs;
     int value = 0;
 
@@ -1402,14 +1402,14 @@ static void test_sync_failure_poisons(void)
 static void test_allocation_sweeps(void)
 {
     /* Sweep open over every openkv and openhash allocation. */
-    bytes golden = build_golden();
+    struct bytes golden = build_golden();
     for (int hook = 0; hook < 2; hook++) {
         for (size_t i = 0; i < 64; i++) {
-            okv_mock_io io;
+            struct okv_mock_io io;
             struct openkv *s = NULL;
             struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
             enum okv_status st;
-            model m;
+            struct model m;
 
             okv_mock_init(&io);
             CHECK(okv_mock_set_file(&io, MP, golden.data, golden.size));
@@ -1436,14 +1436,14 @@ static void test_allocation_sweeps(void)
 
     /* Sweep put of a new key over both allocators. */
     for (int hook = 0; hook < 2; hook++) {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s;
         size_t i;
         okv_mock_init(&io);
         s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
         CHECK(okv_put(s, "alpha", 1) == OKV_OK);
         for (i = 0; i < 64; i++) {
-            bytes before = snapshot(&io, MP);
+            struct bytes before = snapshot(&io, MP);
             enum okv_status st;
             if (hook == 0) {
                 okv_test_fail_allocation_after(i);
@@ -1476,7 +1476,8 @@ static void test_allocation_sweeps(void)
 /* Compaction                                                          */
 /* ------------------------------------------------------------------ */
 
-static void build_compact_store(okv_mock_io *io, struct openkv **out, model *m)
+static void build_compact_store(struct okv_mock_io *io, struct openkv **out,
+                                struct model *m)
 {
     struct openkv *s = open_mock(io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
     CHECK(okv_put(s, "alpha", 1) == OKV_OK);
@@ -1494,10 +1495,10 @@ static void build_compact_store(okv_mock_io *io, struct openkv **out, model *m)
 
 static void test_compact_basic(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes b;
+    struct model m;
+    struct bytes b;
     okv_mock_init(&io);
     build_compact_store(&io, &s, &m);
     CHECK(okv_compact(s) == OKV_OK);
@@ -1536,10 +1537,10 @@ static void test_compact_basic(void)
  */
 static void test_attribute_faults(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes original;
+    struct model m;
+    struct bytes original;
     uint32_t mode = 0;
 
     okv_mock_init(&io);
@@ -1581,13 +1582,13 @@ static void test_attribute_faults(void)
  * Index of the last log entry for op on path, or -1. A NULL target matches any
  * target.
  */
-static long log_last(const okv_mock_io *io, okv_mock_op op, const char *path,
-                     const char *target)
+static long log_last(const struct okv_mock_io *io, enum okv_mock_op op,
+                     const char *path, const char *target)
 {
     size_t n = okv_mock_log_count(io);
     long found = -1;
     for (size_t i = 0; i < n; i++) {
-        const okv_mock_log_entry *e = okv_mock_log_at(io, i);
+        const struct okv_mock_log_entry *e = okv_mock_log_at(io, i);
         if (e->op == op && strcmp(e->path, path) == 0 &&
             (target == NULL || strcmp(e->target, target) == 0)) {
             found = (long)i;
@@ -1600,12 +1601,12 @@ static long log_last(const okv_mock_io *io, okv_mock_op op, const char *path,
  * Index of the first log entry after index after for op on path, or -1. A NULL
  * target matches any target.
  */
-static long log_first_after(const okv_mock_io *io, okv_mock_op op,
+static long log_first_after(const struct okv_mock_io *io, enum okv_mock_op op,
                             const char *path, const char *target, long after)
 {
     size_t n = okv_mock_log_count(io);
     for (size_t i = 0; i < n; i++) {
-        const okv_mock_log_entry *e = okv_mock_log_at(io, i);
+        const struct okv_mock_log_entry *e = okv_mock_log_at(io, i);
         if ((long)i > after && e->op == op && strcmp(e->path, path) == 0 &&
             (target == NULL || strcmp(e->target, target) == 0)) {
             return (long)i;
@@ -1620,9 +1621,9 @@ static long log_first_after(const okv_mock_io *io, okv_mock_op op,
  */
 static void test_compact_temp_sync_order(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
+    struct model m;
     long last_write;
     long sync;
     long replace;
@@ -1651,12 +1652,12 @@ static void test_compact_temp_sync_order(void)
  */
 static void test_compact_parent_sync(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
+    struct model m;
     long replace;
     long parent;
-    bytes compacted;
+    struct bytes compacted;
 
     okv_mock_init(&io);
     build_compact_store(&io, &s, &m);
@@ -1697,10 +1698,10 @@ static void test_compact_parent_sync(void)
  */
 static void test_compact_reopen_poison(void)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes compacted;
+    struct model m;
+    struct bytes compacted;
     unsigned long writes;
     unsigned long opens;
     unsigned long syncs;
@@ -1742,10 +1743,10 @@ static void test_compact_reopen_poison(void)
 static void test_compact_leftover_temp(void)
 {
     static const unsigned char junk[] = "stale temp bytes";
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
-    bytes b;
+    struct model m;
+    struct bytes b;
 
     okv_mock_init(&io);
     build_compact_store(&io, &s, &m);
@@ -1767,7 +1768,7 @@ static void test_compact_leftover_temp(void)
  */
 static void test_compact_fault_sweep(void)
 {
-    static const okv_mock_op ops[] = {
+    static const enum okv_mock_op ops[] = {
         OKV_MOCK_OP_OPEN,           OKV_MOCK_OP_WRITE,
         OKV_MOCK_OP_SYNC,           OKV_MOCK_OP_CLOSE,
         OKV_MOCK_OP_REPLACE,        OKV_MOCK_OP_SYNC_PARENT,
@@ -1776,10 +1777,10 @@ static void test_compact_fault_sweep(void)
     };
     for (size_t o = 0; o < sizeof(ops) / sizeof(ops[0]); o++) {
         for (unsigned long n = 1; n < 64; n++) {
-            okv_mock_io io;
+            struct okv_mock_io io;
             struct openkv *s;
-            model m;
-            bytes original;
+            struct model m;
+            struct bytes original;
             int post_replace;
             struct okv_options strict = { 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL };
             enum okv_status st;
@@ -1835,10 +1836,10 @@ static void test_compact_fault_sweep(void)
 static void test_compact_allocation_sweep(void)
 {
     for (size_t i = 0; i < 64; i++) {
-        okv_mock_io io;
+        struct okv_mock_io io;
         struct openkv *s;
-        model m;
-        bytes before;
+        struct model m;
+        struct bytes before;
         enum okv_status st;
 
         okv_mock_init(&io);
@@ -1880,9 +1881,9 @@ static uint32_t xorshift(uint32_t *state)
 
 static void test_random_model(uint32_t seed)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct openkv *s;
-    model m;
+    struct model m;
     uint32_t state = seed;
 
     okv_mock_init(&io);

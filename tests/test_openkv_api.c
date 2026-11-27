@@ -135,14 +135,14 @@ static struct openkv *open_ok(const char *path,
     return s;
 }
 
-typedef struct {
+struct totals {
     size_t count;
     long long sum;
-} totals;
+};
 
 static void visit_totals(const char *key, int value, void *context)
 {
-    totals *t = context;
+    struct totals *t = context;
     CHECK(key != NULL);
     if (t != NULL) {
         t->count++;
@@ -210,7 +210,7 @@ static void test_basic_round_trip(void)
     struct openkv *s;
     struct okv_options create = default_options();
     struct okv_options no_create = default_options();
-    totals t = { 0, 0 };
+    struct totals t = { 0, 0 };
     int value = 0;
 
     make_path(path, sizeof(path), "basic");
@@ -286,7 +286,7 @@ static void test_compaction_real_file(void)
     struct openkv *s;
     struct okv_options options = default_options();
     long expected;
-    totals t = { 0, 0 };
+    struct totals t = { 0, 0 };
 
     make_path(path, sizeof(path), "compact");
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);

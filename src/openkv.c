@@ -67,9 +67,9 @@ struct openkv {
     hashmap *map;
     struct okv_options options;
     char *path;
-    okv_file file;
+    struct okv_file file;
     int file_open;
-    const okv_io_ops *io;
+    const struct okv_io_ops *io;
     uint64_t file_size;
     int poisoned;
 };
@@ -231,7 +231,7 @@ static enum okv_status replay(struct openkv *store, uint64_t file_size)
 
     while (offset < file_size) {
         unsigned char prefix[OKV_RECORD_PREFIX_SIZE];
-        okv_record_info info;
+        struct okv_record_info info;
         size_t total = 0;
         size_t key_len;
         size_t body_len;
@@ -326,12 +326,12 @@ static enum okv_status replay(struct openkv *store, uint64_t file_size)
 static enum okv_status open_store(const char *path,
                                   const struct okv_options *options,
                                   struct openkv **out_store,
-                                  const okv_io_ops *io)
+                                  const struct okv_io_ops *io)
 {
     struct okv_options parsed;
     struct openkv *store = NULL;
     enum okv_status status = OKV_OK;
-    okv_open_mode mode;
+    enum okv_open_mode mode;
     int created = 0;
     char *resolved = NULL;
 
@@ -482,7 +482,7 @@ enum okv_status okv_open(const char *path, const struct okv_options *options,
 enum okv_status okv_open_with_ops(const char *path,
                                   const struct okv_options *options,
                                   struct openkv **out_store,
-                                  const okv_io_ops *io)
+                                  const struct okv_io_ops *io)
 {
     return open_store(path, options, out_store, io);
 }
@@ -667,16 +667,16 @@ enum okv_status okv_sync(struct openkv *store)
     return OKV_OK;
 }
 
-typedef struct {
+struct compact_context {
     struct openkv *store;
-    okv_file *file;
+    struct okv_file *file;
     uint64_t offset;
     enum okv_status status;
-} compact_context;
+};
 
 static void compact_visit(const char *key, int value, void *context)
 {
-    compact_context *ctx = context;
+    struct compact_context *ctx = context;
     size_t key_len_size;
     unsigned char *record = NULL;
     size_t record_size = 0;
@@ -733,18 +733,18 @@ static enum okv_status restore_original(struct openkv *store,
 
 enum okv_status okv_compact(struct openkv *store)
 {
-    const okv_io_ops *io;
+    const struct okv_io_ops *io;
     char *temp_path = NULL;
     size_t path_len;
-    okv_file temp_file;
+    struct okv_file temp_file;
     int temp_open = 0;
     int created = 0;
     enum okv_status status;
     enum okv_status close_status;
-    compact_context ctx;
+    struct compact_context ctx;
     unsigned char header[OKV_HEADER_SIZE];
     uint64_t compacted_size = 0;
-    okv_attributes attributes;
+    struct okv_attributes attributes;
 
     if (store == NULL) {
         return OKV_INVALID_ARGUMENT;

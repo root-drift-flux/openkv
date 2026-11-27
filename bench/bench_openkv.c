@@ -23,17 +23,17 @@
 #define RECORD_BYTES_7 20ULL
 #define HEADER_BYTES 13ULL
 
-typedef struct {
+struct bench_result {
     double seconds;
     unsigned long long operations;
     unsigned long long bytes;
     long long checksum;
-} bench_result;
+};
 
-typedef struct {
+struct benchmark {
     const char *name;
-    bench_result (*run)(void);
-} benchmark;
+    struct bench_result (*run)(void);
+};
 
 static void fail(const char *message)
 {
@@ -110,7 +110,7 @@ static void populate(unsigned count)
     okv_close(s);
 }
 
-static bench_result bench_put_sequential(unsigned count)
+static struct bench_result bench_put_sequential(unsigned count)
 {
     struct openkv *s;
     double start;
@@ -129,24 +129,24 @@ static bench_result bench_put_sequential(unsigned count)
         long long checksum = (long long)okv_size(s);
         okv_close(s);
         remove_bench_file();
-        return (bench_result){ elapsed, count,
-                               HEADER_BYTES +
-                                   (unsigned long long)count * RECORD_BYTES_7,
-                               checksum };
+        return (struct bench_result){ elapsed, count,
+                                      HEADER_BYTES + (unsigned long long)count *
+                                                         RECORD_BYTES_7,
+                                      checksum };
     }
 }
 
-static bench_result bench_put_10k(void)
+static struct bench_result bench_put_10k(void)
 {
     return bench_put_sequential(10000);
 }
 
-static bench_result bench_put_100k(void)
+static struct bench_result bench_put_100k(void)
 {
     return bench_put_sequential(100000);
 }
 
-static bench_result bench_replay(unsigned count)
+static struct bench_result bench_replay(unsigned count)
 {
     struct openkv *s;
     double start;
@@ -160,23 +160,23 @@ static bench_result bench_replay(unsigned count)
     checksum = (long long)okv_size(s);
     okv_close(s);
     remove_bench_file();
-    return (bench_result){ elapsed, count,
-                           HEADER_BYTES +
-                               (unsigned long long)count * RECORD_BYTES_7,
-                           checksum };
+    return (struct bench_result){ elapsed, count,
+                                  HEADER_BYTES + (unsigned long long)count *
+                                                     RECORD_BYTES_7,
+                                  checksum };
 }
 
-static bench_result bench_replay_10k(void)
+static struct bench_result bench_replay_10k(void)
 {
     return bench_replay(10000);
 }
 
-static bench_result bench_replay_100k(void)
+static struct bench_result bench_replay_100k(void)
 {
     return bench_replay(100000);
 }
 
-static bench_result bench_lookup(int hit)
+static struct bench_result bench_lookup(int hit)
 {
     enum { N = 100000 };
     struct openkv *s;
@@ -204,21 +204,21 @@ static bench_result bench_lookup(int hit)
     elapsed = now_seconds() - start;
     okv_close(s);
     remove_bench_file();
-    return (bench_result){ elapsed, N, 0, checksum };
+    return (struct bench_result){ elapsed, N, 0, checksum };
 }
 
-static bench_result bench_get_hit_100k(void)
+static struct bench_result bench_get_hit_100k(void)
 {
     return bench_lookup(1);
 }
 
-static bench_result bench_get_miss_100k(void)
+static struct bench_result bench_get_miss_100k(void)
 {
     return bench_lookup(0);
 }
 
 /* Removes every other key, then compacts. One cycle is one operation. */
-static bench_result bench_remove_compact(void)
+static struct bench_result bench_remove_compact(void)
 {
     enum { N = 100000 };
     struct openkv *s;
@@ -238,14 +238,14 @@ static bench_result bench_remove_compact(void)
     checksum = (long long)okv_size(s);
     okv_close(s);
     remove_bench_file();
-    return (bench_result){ elapsed, 1,
-                           HEADER_BYTES +
-                               (unsigned long long)(N / 2) * RECORD_BYTES_7,
-                           checksum };
+    return (struct bench_result){ elapsed, 1,
+                                  HEADER_BYTES + (unsigned long long)(N / 2) *
+                                                     RECORD_BYTES_7,
+                                  checksum };
 }
 
 /* Explicit sync calls after a batch of unsynced writes. Reported separately. */
-static bench_result bench_sync(void)
+static struct bench_result bench_sync(void)
 {
     enum { SYNCS = 100 };
     struct openkv *s;
@@ -266,7 +266,7 @@ static bench_result bench_sync(void)
     checksum = (long long)okv_size(s);
     okv_close(s);
     remove_bench_file();
-    return (bench_result){ elapsed, SYNCS, 0, checksum };
+    return (struct bench_result){ elapsed, SYNCS, 0, checksum };
 }
 
 static int compare_double(const void *left, const void *right)
@@ -320,7 +320,7 @@ int main(int argc, char **argv)
         runs = (int)value;
     }
 
-    static const benchmark benchmarks[] = {
+    static const struct benchmark benchmarks[] = {
         { "put_sequential_10k", bench_put_10k },
         { "put_sequential_100k", bench_put_100k },
         { "replay_10k", bench_replay_10k },
@@ -346,7 +346,7 @@ int main(int argc, char **argv)
         double mb_per_s = 0.0;
 
         for (int run = 0; run < runs; run++) {
-            bench_result result = benchmarks[b].run();
+            struct bench_result result = benchmarks[b].run();
             times[run] = result.seconds;
             operations = result.operations;
             bytes = result.bytes;

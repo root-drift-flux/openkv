@@ -46,7 +46,7 @@ static wchar_t *okv_utf8_to_wide(const char *path)
     return wide;
 }
 
-static HANDLE okv_win32_handle(const okv_file *file)
+static HANDLE okv_win32_handle(const struct okv_file *file)
 {
     return (HANDLE)file->native;
 }
@@ -58,7 +58,8 @@ static enum okv_status okv_win32_require_disk(HANDLE handle)
 }
 
 static enum okv_status okv_win32_open(void *context, const char *path,
-                                      okv_open_mode mode, okv_file *out_file,
+                                      enum okv_open_mode mode,
+                                      struct okv_file *out_file,
                                       int *out_created)
 {
     wchar_t *wide_path;
@@ -127,7 +128,7 @@ static enum okv_status okv_win32_open(void *context, const char *path,
     return OKV_OK;
 }
 
-static enum okv_status okv_win32_close(void *context, okv_file *file)
+static enum okv_status okv_win32_close(void *context, struct okv_file *file)
 {
     (void)context;
     if (file == NULL) {
@@ -140,7 +141,7 @@ static enum okv_status okv_win32_close(void *context, okv_file *file)
     return OKV_OK;
 }
 
-static enum okv_status okv_win32_read_at(void *context, okv_file *file,
+static enum okv_status okv_win32_read_at(void *context, struct okv_file *file,
                                          uint64_t offset, unsigned char *buffer,
                                          size_t length, size_t *out_read)
 {
@@ -178,10 +179,9 @@ static enum okv_status okv_win32_read_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status okv_win32_write_all_at(void *context, okv_file *file,
-                                              uint64_t offset,
-                                              const unsigned char *buffer,
-                                              size_t length)
+static enum okv_status
+okv_win32_write_all_at(void *context, struct okv_file *file, uint64_t offset,
+                       const unsigned char *buffer, size_t length)
 {
     size_t total = 0;
 
@@ -212,7 +212,7 @@ static enum okv_status okv_win32_write_all_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status okv_win32_sync(void *context, okv_file *file)
+static enum okv_status okv_win32_sync(void *context, struct okv_file *file)
 {
     (void)context;
     if (file == NULL) {
@@ -222,7 +222,7 @@ static enum okv_status okv_win32_sync(void *context, okv_file *file)
                                                          : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_win32_truncate(void *context, okv_file *file,
+static enum okv_status okv_win32_truncate(void *context, struct okv_file *file,
                                           uint64_t length)
 {
     LARGE_INTEGER position;
@@ -239,7 +239,7 @@ static enum okv_status okv_win32_truncate(void *context, okv_file *file,
     return SetEndOfFile(okv_win32_handle(file)) != 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_win32_size(void *context, okv_file *file,
+static enum okv_status okv_win32_size(void *context, struct okv_file *file,
                                       uint64_t *out_size)
 {
     LARGE_INTEGER size;
@@ -379,8 +379,9 @@ static enum okv_status okv_win32_resolve(void *context, const char *path,
  * Windows ACLs are not copied. The compacted file gets the ACL it inherits from
  * its directory. Reads report zero and applies do nothing.
  */
-static enum okv_status okv_win32_get_attributes(void *context, okv_file *file,
-                                                okv_attributes *out_attributes)
+static enum okv_status
+okv_win32_get_attributes(void *context, struct okv_file *file,
+                         struct okv_attributes *out_attributes)
 {
     (void)context;
     if (file == NULL || out_attributes == NULL) {
@@ -393,8 +394,8 @@ static enum okv_status okv_win32_get_attributes(void *context, okv_file *file,
 }
 
 static enum okv_status
-okv_win32_set_attributes(void *context, okv_file *file,
-                         const okv_attributes *attributes)
+okv_win32_set_attributes(void *context, struct okv_file *file,
+                         const struct okv_attributes *attributes)
 {
     (void)context;
     if (file == NULL || attributes == NULL) {
@@ -403,7 +404,7 @@ okv_win32_set_attributes(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static const okv_io_ops okv_platform_win32_ops = {
+static const struct okv_io_ops okv_platform_win32_ops = {
     NULL,
     okv_win32_open,
     okv_win32_close,
@@ -420,7 +421,7 @@ static const okv_io_ops okv_platform_win32_ops = {
     okv_win32_set_attributes,
 };
 
-const okv_io_ops *okv_platform_io_ops(void)
+const struct okv_io_ops *okv_platform_io_ops(void)
 {
     return &okv_platform_win32_ops;
 }

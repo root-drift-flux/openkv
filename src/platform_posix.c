@@ -62,7 +62,8 @@ static enum okv_status okv_posix_require_regular(int fd)
 }
 
 static enum okv_status okv_posix_open(void *context, const char *path,
-                                      okv_open_mode mode, okv_file *out_file,
+                                      enum okv_open_mode mode,
+                                      struct okv_file *out_file,
                                       int *out_created)
 {
     int fd = -1;
@@ -113,7 +114,7 @@ static enum okv_status okv_posix_open(void *context, const char *path,
     return OKV_OK;
 }
 
-static enum okv_status okv_posix_close(void *context, okv_file *file)
+static enum okv_status okv_posix_close(void *context, struct okv_file *file)
 {
     (void)context;
     if (file == NULL || file->native < 0) {
@@ -124,7 +125,7 @@ static enum okv_status okv_posix_close(void *context, okv_file *file)
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_posix_read_at(void *context, okv_file *file,
+static enum okv_status okv_posix_read_at(void *context, struct okv_file *file,
                                          uint64_t offset, unsigned char *buffer,
                                          size_t length, size_t *out_read)
 {
@@ -156,10 +157,9 @@ static enum okv_status okv_posix_read_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status okv_posix_write_all_at(void *context, okv_file *file,
-                                              uint64_t offset,
-                                              const unsigned char *buffer,
-                                              size_t length)
+static enum okv_status
+okv_posix_write_all_at(void *context, struct okv_file *file, uint64_t offset,
+                       const unsigned char *buffer, size_t length)
 {
     size_t total = 0;
 
@@ -188,7 +188,7 @@ static enum okv_status okv_posix_write_all_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status okv_posix_sync(void *context, okv_file *file)
+static enum okv_status okv_posix_sync(void *context, struct okv_file *file)
 {
     int result;
 
@@ -202,7 +202,7 @@ static enum okv_status okv_posix_sync(void *context, okv_file *file)
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_posix_truncate(void *context, okv_file *file,
+static enum okv_status okv_posix_truncate(void *context, struct okv_file *file,
                                           uint64_t length)
 {
     int result;
@@ -220,7 +220,7 @@ static enum okv_status okv_posix_truncate(void *context, okv_file *file,
     return result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_posix_size(void *context, okv_file *file,
+static enum okv_status okv_posix_size(void *context, struct okv_file *file,
                                       uint64_t *out_size)
 {
     struct stat info;
@@ -299,8 +299,9 @@ static enum okv_status okv_posix_sync_parent(void *context, const char *path)
     return (sync_result == 0 && close_result == 0) ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status okv_posix_get_attributes(void *context, okv_file *file,
-                                                okv_attributes *out_attributes)
+static enum okv_status
+okv_posix_get_attributes(void *context, struct okv_file *file,
+                         struct okv_attributes *out_attributes)
 {
     struct stat info;
     int result;
@@ -322,8 +323,8 @@ static enum okv_status okv_posix_get_attributes(void *context, okv_file *file,
 }
 
 static enum okv_status
-okv_posix_set_attributes(void *context, okv_file *file,
-                         const okv_attributes *attributes)
+okv_posix_set_attributes(void *context, struct okv_file *file,
+                         const struct okv_attributes *attributes)
 {
     struct stat info;
     mode_t mode;
@@ -371,7 +372,7 @@ static enum okv_status okv_posix_resolve(void *context, const char *path,
     return OKV_OK;
 }
 
-static const okv_io_ops okv_platform_posix_ops = {
+static const struct okv_io_ops okv_platform_posix_ops = {
     NULL,
     okv_posix_open,
     okv_posix_close,
@@ -388,7 +389,7 @@ static const okv_io_ops okv_platform_posix_ops = {
     okv_posix_set_attributes,
 };
 
-const okv_io_ops *okv_platform_io_ops(void)
+const struct okv_io_ops *okv_platform_io_ops(void)
 {
     return &okv_platform_posix_ops;
 }

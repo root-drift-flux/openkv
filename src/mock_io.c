@@ -12,7 +12,7 @@ static int mock_path_fits(const char *path)
     return path != NULL && strlen(path) < (size_t)OKV_MOCK_MAX_PATH;
 }
 
-static size_t mock_find(const okv_mock_io *io, const char *path)
+static size_t mock_find(const struct okv_mock_io *io, const char *path)
 {
     for (size_t i = 0; i < (size_t)OKV_MOCK_MAX_FILES; i++) {
         if (io->files[i].used && strcmp(io->files[i].path, path) == 0) {
@@ -22,7 +22,7 @@ static size_t mock_find(const okv_mock_io *io, const char *path)
     return SIZE_MAX;
 }
 
-static size_t mock_free_slot(const okv_mock_io *io)
+static size_t mock_free_slot(const struct okv_mock_io *io)
 {
     for (size_t i = 0; i < (size_t)OKV_MOCK_MAX_FILES; i++) {
         if (!io->files[i].used) {
@@ -32,17 +32,18 @@ static size_t mock_free_slot(const okv_mock_io *io)
     return SIZE_MAX;
 }
 
-static okv_mock_entry *mock_entry(okv_mock_io *io, const okv_file *file)
+static struct okv_mock_entry *mock_entry(struct okv_mock_io *io,
+                                         const struct okv_file *file)
 {
     if (file == NULL || file->native < 0 ||
         file->native >= (intptr_t)OKV_MOCK_MAX_FILES) {
         return NULL;
     }
-    okv_mock_entry *entry = &io->files[(size_t)file->native];
+    struct okv_mock_entry *entry = &io->files[(size_t)file->native];
     return entry->used ? entry : NULL;
 }
 
-static void mock_entry_reset(okv_mock_entry *entry)
+static void mock_entry_reset(struct okv_mock_entry *entry)
 {
     free(entry->data);
     memset(entry, 0, sizeof(*entry));
@@ -62,10 +63,10 @@ static void mock_copy_name(char *out, const char *name)
 }
 
 /* Records one call in the ordered log when logging is on. */
-static void mock_log(okv_mock_io *io, okv_mock_op op, const char *path,
-                     const char *target, int failed)
+static void mock_log(struct okv_mock_io *io, enum okv_mock_op op,
+                     const char *path, const char *target, int failed)
 {
-    okv_mock_log_entry *entry;
+    struct okv_mock_log_entry *entry;
 
     if (!io->log_enabled) {
         return;
@@ -83,24 +84,28 @@ static void mock_log(okv_mock_io *io, okv_mock_op op, const char *path,
 }
 
 /* Name of the file behind an open handle, or "" when the handle is invalid. */
-static const char *mock_file_name(okv_mock_io *io, const okv_file *file)
+static const char *mock_file_name(struct okv_mock_io *io,
+                                  const struct okv_file *file)
 {
-    okv_mock_entry *entry = mock_entry(io, file);
+    struct okv_mock_entry *entry = mock_entry(io, file);
     return entry != NULL ? entry->path : "";
 }
 
-static int mock_fires(okv_mock_io *io, okv_mock_op op, size_t *out_partial);
+static int mock_fires(struct okv_mock_io *io, enum okv_mock_op op,
+                      size_t *out_partial);
 
 /* Returns 1 when the injected failure fires for this call. Logs the call. */
-static int mock_op_fails(okv_mock_io *io, okv_mock_op op, const char *path,
-                         const char *target, size_t *out_partial)
+static int mock_op_fails(struct okv_mock_io *io, enum okv_mock_op op,
+                         const char *path, const char *target,
+                         size_t *out_partial)
 {
     int fails = mock_fires(io, op, out_partial);
     mock_log(io, op, path, target, fails);
     return fails;
 }
 
-static int mock_fires(okv_mock_io *io, okv_mock_op op, size_t *out_partial)
+static int mock_fires(struct okv_mock_io *io, enum okv_mock_op op,
+                      size_t *out_partial)
 {
     io->op_counts[op]++;
     if (!io->fail_armed[op]) {
@@ -121,7 +126,7 @@ static int mock_fires(okv_mock_io *io, okv_mock_op op, size_t *out_partial)
     return 1;
 }
 
-static int mock_grow(okv_mock_entry *entry, size_t required)
+static int mock_grow(struct okv_mock_entry *entry, size_t required)
 {
     size_t capacity;
     unsigned char *grown;
@@ -146,7 +151,7 @@ static int mock_grow(okv_mock_entry *entry, size_t required)
     return 1;
 }
 
-static int mock_write_bytes(okv_mock_entry *entry, uint64_t offset,
+static int mock_write_bytes(struct okv_mock_entry *entry, uint64_t offset,
                             const unsigned char *buffer, size_t length)
 {
     size_t start;
@@ -172,7 +177,7 @@ static int mock_write_bytes(okv_mock_entry *entry, uint64_t offset,
     return 1;
 }
 
-static int mock_resize(okv_mock_entry *entry, uint64_t length)
+static int mock_resize(struct okv_mock_entry *entry, uint64_t length)
 {
     size_t new_size;
 
@@ -191,10 +196,10 @@ static int mock_resize(okv_mock_entry *entry, uint64_t length)
 }
 
 static enum okv_status mock_open(void *context, const char *path,
-                                 okv_open_mode mode, okv_file *out_file,
-                                 int *out_created)
+                                 enum okv_open_mode mode,
+                                 struct okv_file *out_file, int *out_created)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
     size_t index;
     int created = 0;
 
@@ -239,10 +244,10 @@ static enum okv_status mock_open(void *context, const char *path,
     return OKV_OK;
 }
 
-static enum okv_status mock_close(void *context, okv_file *file)
+static enum okv_status mock_close(void *context, struct okv_file *file)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
     int failed;
 
     if (io == NULL || file == NULL) {
@@ -258,12 +263,12 @@ static enum okv_status mock_close(void *context, okv_file *file)
     return failed ? OKV_IO_ERROR : OKV_OK;
 }
 
-static enum okv_status mock_read_at(void *context, okv_file *file,
+static enum okv_status mock_read_at(void *context, struct okv_file *file,
                                     uint64_t offset, unsigned char *buffer,
                                     size_t length, size_t *out_read)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
     size_t available;
     size_t count;
 
@@ -294,13 +299,13 @@ static enum okv_status mock_read_at(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status mock_write_all_at(void *context, okv_file *file,
+static enum okv_status mock_write_all_at(void *context, struct okv_file *file,
                                          uint64_t offset,
                                          const unsigned char *buffer,
                                          size_t length)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
     size_t partial = 0;
 
     if (io == NULL || file == NULL || (buffer == NULL && length > 0)) {
@@ -324,9 +329,9 @@ static enum okv_status mock_write_all_at(void *context, okv_file *file,
                                                            : OKV_IO_ERROR;
 }
 
-static enum okv_status mock_sync(void *context, okv_file *file)
+static enum okv_status mock_sync(void *context, struct okv_file *file)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
 
     if (io == NULL || file == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -338,11 +343,11 @@ static enum okv_status mock_sync(void *context, okv_file *file)
     return mock_entry(io, file) != NULL ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status mock_truncate(void *context, okv_file *file,
+static enum okv_status mock_truncate(void *context, struct okv_file *file,
                                      uint64_t length)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
 
     if (io == NULL || file == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -358,11 +363,11 @@ static enum okv_status mock_truncate(void *context, okv_file *file,
     return mock_resize(entry, length) ? OKV_OK : OKV_IO_ERROR;
 }
 
-static enum okv_status mock_size(void *context, okv_file *file,
+static enum okv_status mock_size(void *context, struct okv_file *file,
                                  uint64_t *out_size)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
 
     if (io == NULL || file == NULL || out_size == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -382,11 +387,11 @@ static enum okv_status mock_size(void *context, okv_file *file,
 static enum okv_status mock_replace(void *context, const char *from,
                                     const char *to)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
     size_t from_index;
     size_t to_index;
-    okv_mock_entry *source;
-    okv_mock_entry *target;
+    struct okv_mock_entry *source;
+    struct okv_mock_entry *target;
 
     if (io == NULL || !mock_path_fits(from) || !mock_path_fits(to)) {
         return OKV_INVALID_ARGUMENT;
@@ -440,7 +445,7 @@ static enum okv_status mock_replace(void *context, const char *from,
 
 static enum okv_status mock_remove(void *context, const char *path)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
     size_t index;
 
     if (io == NULL || !mock_path_fits(path)) {
@@ -459,7 +464,7 @@ static enum okv_status mock_remove(void *context, const char *path)
 
 static enum okv_status mock_sync_parent(void *context, const char *path)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
 
     if (io == NULL || path == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -469,11 +474,12 @@ static enum okv_status mock_sync_parent(void *context, const char *path)
                : OKV_OK;
 }
 
-static enum okv_status mock_get_attributes(void *context, okv_file *file,
-                                           okv_attributes *out_attributes)
+static enum okv_status
+mock_get_attributes(void *context, struct okv_file *file,
+                    struct okv_attributes *out_attributes)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
 
     if (io == NULL || file == NULL || out_attributes == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -492,11 +498,12 @@ static enum okv_status mock_get_attributes(void *context, okv_file *file,
     return OKV_OK;
 }
 
-static enum okv_status mock_set_attributes(void *context, okv_file *file,
-                                           const okv_attributes *attributes)
+static enum okv_status
+mock_set_attributes(void *context, struct okv_file *file,
+                    const struct okv_attributes *attributes)
 {
-    okv_mock_io *io = context;
-    okv_mock_entry *entry;
+    struct okv_mock_io *io = context;
+    struct okv_mock_entry *entry;
 
     if (io == NULL || file == NULL || attributes == NULL ||
         attributes->mode > 0777u) {
@@ -520,7 +527,7 @@ static enum okv_status mock_set_attributes(void *context, okv_file *file,
 static enum okv_status mock_resolve(void *context, const char *path,
                                     char **out_path)
 {
-    okv_mock_io *io = context;
+    struct okv_mock_io *io = context;
     size_t length;
     char *copy;
 
@@ -544,7 +551,7 @@ static enum okv_status mock_resolve(void *context, const char *path,
     return OKV_OK;
 }
 
-void okv_mock_init(okv_mock_io *io)
+void okv_mock_init(struct okv_mock_io *io)
 {
     memset(io, 0, sizeof(*io));
     io->ops.context = io;
@@ -563,7 +570,7 @@ void okv_mock_init(okv_mock_io *io)
     io->ops.set_attributes = mock_set_attributes;
 }
 
-void okv_mock_destroy(okv_mock_io *io)
+void okv_mock_destroy(struct okv_mock_io *io)
 {
     for (size_t i = 0; i < (size_t)OKV_MOCK_MAX_FILES; i++) {
         mock_entry_reset(&io->files[i]);
@@ -571,16 +578,16 @@ void okv_mock_destroy(okv_mock_io *io)
     memset(io, 0, sizeof(*io));
 }
 
-const okv_io_ops *okv_mock_ops(okv_mock_io *io)
+const struct okv_io_ops *okv_mock_ops(struct okv_mock_io *io)
 {
     return &io->ops;
 }
 
-int okv_mock_set_file(okv_mock_io *io, const char *path,
+int okv_mock_set_file(struct okv_mock_io *io, const char *path,
                       const unsigned char *data, size_t size)
 {
     size_t index;
-    okv_mock_entry *entry;
+    struct okv_mock_entry *entry;
     unsigned char *copy = NULL;
 
     if (io == NULL || !mock_path_fits(path) || (data == NULL && size > 0)) {
@@ -617,7 +624,7 @@ int okv_mock_set_file(okv_mock_io *io, const char *path,
     return 1;
 }
 
-int okv_mock_get_file(const okv_mock_io *io, const char *path,
+int okv_mock_get_file(const struct okv_mock_io *io, const char *path,
                       const unsigned char **data, size_t *size)
 {
     size_t index;
@@ -636,12 +643,12 @@ int okv_mock_get_file(const okv_mock_io *io, const char *path,
     return 1;
 }
 
-int okv_mock_file_exists(const okv_mock_io *io, const char *path)
+int okv_mock_file_exists(const struct okv_mock_io *io, const char *path)
 {
     return io != NULL && path != NULL && mock_find(io, path) != SIZE_MAX;
 }
 
-size_t okv_mock_file_count(const okv_mock_io *io)
+size_t okv_mock_file_count(const struct okv_mock_io *io)
 {
     size_t count = 0;
     if (io == NULL) {
@@ -655,7 +662,7 @@ size_t okv_mock_file_count(const okv_mock_io *io)
     return count;
 }
 
-int okv_mock_get_mode(const okv_mock_io *io, const char *path,
+int okv_mock_get_mode(const struct okv_mock_io *io, const char *path,
                       uint32_t *out_mode)
 {
     size_t index;
@@ -671,7 +678,7 @@ int okv_mock_get_mode(const okv_mock_io *io, const char *path,
     return 1;
 }
 
-int okv_mock_set_mode(okv_mock_io *io, const char *path, uint32_t mode)
+int okv_mock_set_mode(struct okv_mock_io *io, const char *path, uint32_t mode)
 {
     size_t index;
 
@@ -686,13 +693,13 @@ int okv_mock_set_mode(okv_mock_io *io, const char *path, uint32_t mode)
     return 1;
 }
 
-unsigned okv_mock_open_count(const okv_mock_io *io, const char *path)
+unsigned okv_mock_open_count(const struct okv_mock_io *io, const char *path)
 {
     size_t index = mock_find(io, path);
     return index == SIZE_MAX ? 0 : io->files[index].open_count;
 }
 
-void okv_mock_fail_on(okv_mock_io *io, okv_mock_op op,
+void okv_mock_fail_on(struct okv_mock_io *io, enum okv_mock_op op,
                       unsigned long call_number, size_t partial_write_bytes,
                       int once)
 {
@@ -707,7 +714,7 @@ void okv_mock_fail_on(okv_mock_io *io, okv_mock_op op,
     io->fired[op] = 0;
 }
 
-void okv_mock_clear_failures(okv_mock_io *io)
+void okv_mock_clear_failures(struct okv_mock_io *io)
 {
     for (size_t i = 0; i < (size_t)OKV_MOCK_OP_COUNT; i++) {
         io->fail_armed[i] = 0;
@@ -718,47 +725,49 @@ void okv_mock_clear_failures(okv_mock_io *io)
     }
 }
 
-void okv_mock_log_start(okv_mock_io *io)
+void okv_mock_log_start(struct okv_mock_io *io)
 {
     io->log_enabled = 1;
     io->log_count = 0;
     io->log_overflow = 0;
 }
 
-size_t okv_mock_log_count(const okv_mock_io *io)
+size_t okv_mock_log_count(const struct okv_mock_io *io)
 {
     return io->log_count;
 }
 
-const okv_mock_log_entry *okv_mock_log_at(const okv_mock_io *io, size_t index)
+const struct okv_mock_log_entry *okv_mock_log_at(const struct okv_mock_io *io,
+                                                 size_t index)
 {
     return index < io->log_count ? &io->log[index] : NULL;
 }
 
-int okv_mock_log_overflowed(const okv_mock_io *io)
+int okv_mock_log_overflowed(const struct okv_mock_io *io)
 {
     return io->log_overflow;
 }
 
-int okv_mock_fired(const okv_mock_io *io, okv_mock_op op)
+int okv_mock_fired(const struct okv_mock_io *io, enum okv_mock_op op)
 
 {
     return io->fired[op];
 }
 
-void okv_mock_reset_counts(okv_mock_io *io)
+void okv_mock_reset_counts(struct okv_mock_io *io)
 {
     for (size_t i = 0; i < (size_t)OKV_MOCK_OP_COUNT; i++) {
         io->op_counts[i] = 0;
     }
 }
 
-unsigned long okv_mock_call_count(const okv_mock_io *io, okv_mock_op op)
+unsigned long okv_mock_call_count(const struct okv_mock_io *io,
+                                  enum okv_mock_op op)
 {
     return io->op_counts[op];
 }
 
-void okv_mock_set_max_read_chunk(okv_mock_io *io, size_t chunk)
+void okv_mock_set_max_read_chunk(struct okv_mock_io *io, size_t chunk)
 {
     io->max_read_chunk = chunk;
 }

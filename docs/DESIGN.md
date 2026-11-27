@@ -188,8 +188,8 @@ Failure handling:
 
 ## Platform adapter
 
-The core code talks to the file system only through `okv_io_ops` and an
-`okv_file` value type. Adapters are selected at build time.
+The core code talks to the file system only through `struct okv_io_ops` and a
+`struct okv_file` value type. Adapters are selected at build time.
 
 - Every POSIX `open` sets `O_CLOEXEC`, so child processes do not inherit the
   store's descriptor.

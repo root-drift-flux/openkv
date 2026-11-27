@@ -37,14 +37,14 @@ static uint32_t stress_seed;
         }                                                         \
     } while (0)
 
-typedef struct {
+struct visit_totals {
     size_t count;
     long long sum;
-} visit_totals;
+};
 
 static void visit_sum(const char *key, int value, void *context)
 {
-    visit_totals *totals = context;
+    struct visit_totals *totals = context;
     CHECK(key != NULL);
     totals->count++;
     totals->sum += value;
@@ -65,7 +65,7 @@ static void verify_all(const struct openkv *s, char keys[][32],
 {
     size_t model_size = 0;
     long long model_sum = 0;
-    visit_totals totals = { 0, 0 };
+    struct visit_totals totals = { 0, 0 };
 
     for (unsigned i = 0; i < STRESS_KEY_COUNT; i++) {
         int value = 0x13572468;

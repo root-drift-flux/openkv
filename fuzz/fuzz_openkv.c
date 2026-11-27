@@ -55,23 +55,24 @@ static uint32_t le32(const unsigned char *p)
            ((uint32_t)p[3] << 24);
 }
 
-typedef struct {
+struct fz_entry {
     size_t key_offset;
     size_t key_len;
     int32_t value;
     int present;
-} fz_entry;
+};
 
-typedef struct {
-    fz_entry entries[FZ_MAX_ENTRIES];
+struct fz_model {
+    struct fz_entry entries[FZ_MAX_ENTRIES];
     size_t count;
     size_t valid_end;
     int header_ok;
     int complete;
-} fz_model;
+};
 
-static fz_entry *find_entry(fz_model *m, const unsigned char *data,
-                            size_t key_offset, size_t key_len)
+static struct fz_entry *find_entry(struct fz_model *m,
+                                   const unsigned char *data, size_t key_offset,
+                                   size_t key_len)
 {
     for (size_t i = 0; i < m->count; i++) {
         if (m->entries[i].key_len == key_len &&
@@ -84,7 +85,7 @@ static fz_entry *find_entry(fz_model *m, const unsigned char *data,
 }
 
 /* Independent replay of a candidate log. Stops at the first invalid record. */
-static void fz_parse(const unsigned char *data, size_t size, fz_model *m)
+static void fz_parse(const unsigned char *data, size_t size, struct fz_model *m)
 {
     static const unsigned char magic[8] = { 'O', 'P', 'E', 'N',
                                             'K', 'V', '0', '1' };
@@ -102,7 +103,7 @@ static void fz_parse(const unsigned char *data, size_t size, fz_model *m)
         uint32_t key_len;
         uint32_t raw_value;
         size_t total;
-        fz_entry *entry;
+        struct fz_entry *entry;
 
         if (size - offset < 9) {
             break;
@@ -154,11 +155,12 @@ static void fz_parse(const unsigned char *data, size_t size, fz_model *m)
 }
 
 static void check_store_matches(const struct openkv *s,
-                                const unsigned char *data, const fz_model *m)
+                                const unsigned char *data,
+                                const struct fz_model *m)
 {
     size_t present = 0;
     for (size_t i = 0; i < m->count; i++) {
-        const fz_entry *e = &m->entries[i];
+        const struct fz_entry *e = &m->entries[i];
         char *key = malloc(e->key_len + 1);
         int value = 0x2468ACE;
         enum okv_status st;
@@ -181,10 +183,10 @@ static void check_store_matches(const struct openkv *s,
 
 static void fuzz_recovery(const unsigned char *data, size_t size, int repair)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct okv_options options;
     struct openkv *s = NULL;
-    fz_model m;
+    struct fz_model m;
     enum okv_status st;
 
     fz_parse(data, size, &m);
@@ -231,10 +233,10 @@ static const char *const FZ_KEYS[16] = {
     "abb", "bab",      "\xff\xff", "ccc",
 };
 
-typedef struct {
+struct fz_ops_model {
     int present[16];
     int32_t value[16];
-} fz_ops_model;
+};
 
 static void append_bytes(unsigned char *file, size_t *length,
                          const unsigned char *record, size_t record_size)
@@ -246,10 +248,10 @@ static void append_bytes(unsigned char *file, size_t *length,
 static void fuzz_operations(const unsigned char *data, size_t size,
                             int sync_each_write)
 {
-    okv_mock_io io;
+    struct okv_mock_io io;
     struct okv_options options;
     struct openkv *s = NULL;
-    fz_ops_model model;
+    struct fz_ops_model model;
     unsigned char *expected = NULL;
     size_t expected_length = 0;
     size_t expected_capacity = 0;
@@ -348,7 +350,7 @@ static void fuzz_operations(const unsigned char *data, size_t size,
     {
         const unsigned char *file = NULL;
         size_t file_size = 0;
-        fz_model parsed;
+        struct fz_model parsed;
 
         FUZZ_CHECK(okv_mock_get_file(&io, FZ_PATH, &file, &file_size));
         fz_parse(file, file_size, &parsed);

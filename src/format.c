@@ -226,7 +226,7 @@ enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
 
 enum okv_status
 okv_decode_record_prefix(const unsigned char in[OKV_RECORD_PREFIX_SIZE],
-                         okv_record_info *out)
+                         struct okv_record_info *out)
 {
     if (in == NULL || out == NULL) {
         return OKV_INVALID_ARGUMENT;
