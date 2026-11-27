@@ -64,7 +64,7 @@ static void *okv_test_malloc(size_t size)
 #endif
 
 struct openkv {
-    hashmap *map;
+    struct hashmap *map;
     struct okv_options options;
     char *path;
     struct okv_file file;
@@ -96,7 +96,7 @@ const char *okv_status_string(enum okv_status status)
     }
 }
 
-static enum okv_status map_status(hm_status status)
+static enum okv_status map_status(enum hm_status status)
 {
     switch (status) {
     case HM_OK:
@@ -240,7 +240,7 @@ static enum okv_status replay(struct openkv *store, uint64_t file_size)
         enum okv_status status;
         uint32_t crc;
         uint32_t stored_crc;
-        hm_status hs;
+        enum hm_status hs;
 
         if (file_size - offset < (uint64_t)OKV_RECORD_PREFIX_SIZE) {
             invalid_tail = 1;
@@ -534,7 +534,7 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value)
     size_t record_size = 0;
     int existed = 0;
     int old_value = 0;
-    hm_status hs;
+    enum hm_status hs;
     uint64_t prior_size;
     enum okv_status status;
 
@@ -600,7 +600,7 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
     unsigned char *record = NULL;
     size_t record_size = 0;
     int old_value = 0;
-    hm_status hs;
+    enum hm_status hs;
     uint64_t prior_size;
     enum okv_status status;
 

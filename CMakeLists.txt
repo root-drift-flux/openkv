@@ -24,14 +24,14 @@ if(OPENKV_USE_FETCHCONTENT)
     include(FetchContent)
     FetchContent_Declare(openhash
         GIT_REPOSITORY https://github.com/root-drift-flux/openhash.git
-        GIT_TAG 5dabf56b334e9f6a5704057813d826f7d6095121 # v1.1.0
+        GIT_TAG f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
     )
     FetchContent_MakeAvailable(openhash)
     if(NOT OPENKV_OPENHASH_SOURCE_DIR)
         set(OPENKV_OPENHASH_SOURCE_DIR "${openhash_SOURCE_DIR}")
     endif()
 else()
-    find_package(openhash 1.1 CONFIG REQUIRED)
+    find_package(openhash 2.0 CONFIG REQUIRED)
 endif()
 
 function(okv_enable_warnings target)
@@ -62,7 +62,7 @@ if(OPENKV_BUILD_TESTS OR OPENKV_BUILD_FUZZER)
     endif()
     if(NOT EXISTS "${OPENKV_OPENHASH_SOURCE_DIR}/hashmap.c")
         message(FATAL_ERROR
-            "The openkv tests and fuzzer need the pinned openhash v1.1.0 source tree. Set OPENKV_OPENHASH_SOURCE_DIR or enable OPENKV_USE_FETCHCONTENT.")
+            "The openkv tests and fuzzer need the pinned openhash v2.0.0 source tree. Set OPENKV_OPENHASH_SOURCE_DIR or enable OPENKV_USE_FETCHCONTENT.")
     endif()
 endif()
 
