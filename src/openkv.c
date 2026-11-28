@@ -599,7 +599,7 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
     uint32_t key_len = 0;
     unsigned char *record = NULL;
     size_t record_size = 0;
-    int old_value = 0;
+    int present;
     enum hm_status hs;
     uint64_t prior_size;
     enum okv_status status;
@@ -615,12 +615,13 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
         return OKV_IO_ERROR;
     }
 
-    hs = hm_get(store->map, key, &old_value);
-    if (hs == HM_NOT_FOUND) {
+    /* Removal needs only presence, never the value being removed. */
+    present = hm_contains(store->map, key);
+    if (present == 0) {
         return OKV_NOT_FOUND;
     }
-    if (hs != HM_OK) {
-        return map_status(hs);
+    if (present < 0) {
+        return OKV_INVALID_ARGUMENT;
     }
 
     status = build_record(key, key_len, OKV_RECORD_TYPE_REMOVE, 0, &record,
