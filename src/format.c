@@ -16,6 +16,10 @@
 #error "openkv requires 32-bit signed int values"
 #endif
 
+/* File magic shared by the header writer and the header validator. */
+static const unsigned char okv_magic[8] = { 'O', 'P', 'E', 'N',
+                                            'K', 'V', '0', '1' };
+
 static const uint32_t okv_crc32_table[256] = {
     UINT32_C(0x00000000), UINT32_C(0x77073096), UINT32_C(0xee0e612c),
     UINT32_C(0x990951ba), UINT32_C(0x076dc419), UINT32_C(0x706af48f),
@@ -145,18 +149,14 @@ uint32_t okv_decode_u32le(const unsigned char in[4])
 
 void okv_encode_header(unsigned char out[OKV_HEADER_SIZE])
 {
-    static const unsigned char magic[8] = { 'O', 'P', 'E', 'N',
-                                            'K', 'V', '0', '1' };
-    memcpy(out, magic, sizeof(magic));
+    memcpy(out, okv_magic, sizeof(okv_magic));
     okv_encode_u32le(out + 8, (uint32_t)OKV_FORMAT_VERSION);
     out[12] = (unsigned char)OKV_HEADER_FLAGS;
 }
 
 int okv_header_is_valid(const unsigned char in[OKV_HEADER_SIZE])
 {
-    static const unsigned char magic[8] = { 'O', 'P', 'E', 'N',
-                                            'K', 'V', '0', '1' };
-    return memcmp(in, magic, sizeof(magic)) == 0 &&
+    return memcmp(in, okv_magic, sizeof(okv_magic)) == 0 &&
            okv_decode_u32le(in + 8) == (uint32_t)OKV_FORMAT_VERSION &&
            in[12] == (unsigned char)OKV_HEADER_FLAGS;
 }
