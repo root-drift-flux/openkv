@@ -716,8 +716,7 @@ static void compact_visit(const char *key, int value, void *context)
  * Reopens the original path after a failed replacement so the store keeps a
  * usable handle. If that fails the store is poisoned.
  */
-static enum okv_status restore_original(struct openkv *store,
-                                        const char *temp_path)
+static void restore_original(struct openkv *store, const char *temp_path)
 {
     int created = 0;
 
@@ -729,7 +728,6 @@ static enum okv_status restore_original(struct openkv *store,
         store->file_open = 0;
         store->poisoned = 1;
     }
-    return OKV_IO_ERROR;
 }
 
 enum okv_status okv_compact(struct openkv *store)
@@ -855,7 +853,7 @@ enum okv_status okv_compact(struct openkv *store)
                                                                : OKV_IO_ERROR;
 
 restore:
-    (void)restore_original(store, temp_path);
+    restore_original(store, temp_path);
     OKV_FREE(temp_path);
     return OKV_IO_ERROR;
 
