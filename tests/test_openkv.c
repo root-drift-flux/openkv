@@ -1738,6 +1738,65 @@ static void test_compact_reopen_poison(void)
     okv_mock_destroy(&io);
 }
 
+/*
+ * A failed replacement whose reopen of the original also fails leaves the store
+ * without a handle. It must report poisoning for every later operation while
+ * the file on disk stays a consistent store.
+ */
+static void test_compact_restore_poison(void)
+{
+    struct okv_mock_io io;
+    struct openkv *s;
+    struct model m;
+    struct bytes original;
+    unsigned long writes;
+    unsigned long opens;
+    unsigned long syncs;
+
+    okv_mock_init(&io);
+    build_compact_store(&io, &s, &m);
+    original = snapshot(&io, MP);
+    okv_mock_reset_counts(&io);
+
+    /*
+     * Call 1 of OPEN is the temporary file, so call 2 is the reopen of the
+     * original that runs only after the replacement has failed.
+     */
+    okv_mock_fail_on(&io, OKV_MOCK_OP_REPLACE, 1, 0, 1);
+    okv_mock_fail_on(&io, OKV_MOCK_OP_OPEN, 2, 0, 1);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_REPLACE));
+    CHECK(okv_mock_fired(&io, OKV_MOCK_OP_OPEN));
+    okv_mock_clear_failures(&io);
+
+    CHECK(!okv_mock_file_exists(&io, MP ".tmp"));
+    expect_same_bytes(&io, MP, original);
+    free_bytes(original);
+
+    /*
+     * The store has no handle left, so it must refuse before reaching the
+     * adapter. A failed write would report the same status, so the adapter
+     * must not be called at all.
+     */
+    writes = okv_mock_call_count(&io, OKV_MOCK_OP_WRITE);
+    opens = okv_mock_call_count(&io, OKV_MOCK_OP_OPEN);
+    syncs = okv_mock_call_count(&io, OKV_MOCK_OP_SYNC);
+    CHECK(okv_put(s, "probe", 99) == OKV_IO_ERROR);
+    CHECK(okv_remove(s, "alpha") == OKV_IO_ERROR);
+    CHECK(okv_sync(s) == OKV_IO_ERROR);
+    CHECK(okv_compact(s) == OKV_IO_ERROR);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_WRITE) == writes);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_OPEN) == opens);
+    CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_SYNC) == syncs);
+    verify_store(s, &m);
+    okv_close(s);
+
+    s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+    verify_store(s, &m);
+    okv_close(s);
+    okv_mock_destroy(&io);
+}
+
 /* A leftover temporary file from an earlier compaction is replaced. */
 
 static void test_compact_leftover_temp(void)
@@ -1961,6 +2020,7 @@ int main(int argc, char **argv)
     test_compact_temp_sync_order();
     test_compact_parent_sync();
     test_compact_reopen_poison();
+    test_compact_restore_poison();
 
     test_compact_fault_sweep();
     test_compact_allocation_sweep();
