@@ -84,7 +84,8 @@ enum okv_status okv_get(const struct openkv *store, const char *key,
 
 /*
  * Removes an existing key and appends a REMOVE record. Returns OKV_NOT_FOUND
- * without appending a record when the key is absent.
+ * without appending a record when the key is absent, and OKV_CAPACITY_OVERFLOW
+ * when the key is longer than OKV_MAX_KEY_LENGTH.
  */
 enum okv_status okv_remove(struct openkv *store, const char *key);
 

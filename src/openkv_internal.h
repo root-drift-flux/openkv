@@ -103,7 +103,7 @@ enum okv_status okv_record_total_size(uint32_t key_len, size_t *out_size);
 
 /*
  * Encodes one record into out. capacity must be at least the total size.
- * key must point to key_len bytes (may be any pointer when key_len is 0).
+ * key must not be NULL and must point to key_len bytes, which may be none.
  */
 enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
                                   uint8_t type, const char *key,
