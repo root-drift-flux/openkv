@@ -220,6 +220,111 @@ static enum okv_status build_record(const char *key, uint32_t key_len,
 }
 
 /*
+ * The stored CRC covers the record prefix and the key. The four bytes that
+ * follow the key carry it.
+ */
+static int replay_crc_matches(const unsigned char *prefix,
+                              const unsigned char *body, uint32_t key_len)
+{
+    uint32_t crc = okv_crc32_init();
+    uint32_t stored;
+
+    crc = okv_crc32_update(crc, prefix, OKV_RECORD_PREFIX_SIZE);
+    crc = okv_crc32_update(crc, body, key_len);
+    crc = okv_crc32_final(crc);
+    stored = okv_decode_u32le(body + key_len);
+    return crc == stored;
+}
+
+/*
+ * Applies one record the caller has already validated. A REMOVE for an absent
+ * key is a valid no-op during replay.
+ */
+static enum okv_status replay_apply(struct openkv *store,
+                                    const struct okv_record_info *info,
+                                    const char *key)
+{
+    enum hm_status status;
+
+    if (info->type == OKV_RECORD_TYPE_PUT) {
+        status = hm_put(store->map, key, info->value);
+    } else {
+        status = hm_remove(store->map, key);
+        if (status == HM_NOT_FOUND) {
+            status = HM_OK;
+        }
+    }
+    return map_status(status);
+}
+
+/*
+ * Reads the record at offset, checks it against the file bounds, its CRC, and
+ * the key, then applies it. Sets *out_invalid when the bytes are not a record,
+ * which ends the replay; *out_next keeps its input value then. offset must be
+ * less than file_size.
+ */
+static enum okv_status replay_one(struct openkv *store, uint64_t offset,
+                                  uint64_t file_size, uint64_t *out_next,
+                                  int *out_invalid)
+{
+    unsigned char prefix[OKV_RECORD_PREFIX_SIZE];
+    struct okv_record_info info;
+    unsigned char *body;
+    size_t body_len;
+    size_t total = 0;
+    int complete = 0;
+    enum okv_status status;
+
+    *out_invalid = 0;
+
+    if (file_size - offset < (uint64_t)OKV_RECORD_PREFIX_SIZE) {
+        *out_invalid = 1;
+        return OKV_OK;
+    }
+    status = read_exact(store, offset, prefix, sizeof(prefix), &complete);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (!complete || okv_decode_record_prefix(prefix, &info) != OKV_OK) {
+        *out_invalid = 1;
+        return OKV_OK;
+    }
+    if (okv_record_total_size(info.key_len, &total) != OKV_OK ||
+        (uint64_t)total > file_size - offset) {
+        *out_invalid = 1;
+        return OKV_OK;
+    }
+
+    body_len = (size_t)info.key_len + OKV_RECORD_CRC_SIZE;
+    body = OKV_MALLOC(body_len + 1);
+    if (body == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    status = read_exact(store, offset + OKV_RECORD_PREFIX_SIZE, body, body_len,
+                        &complete);
+    if (status != OKV_OK) {
+        OKV_FREE(body);
+        return status;
+    }
+    if (!complete || !replay_crc_matches(prefix, body, info.key_len) ||
+        memchr(body, '\0', info.key_len) != NULL) {
+        OKV_FREE(body);
+        *out_invalid = 1;
+        return OKV_OK;
+    }
+
+    body[info.key_len] = '\0';
+    status = replay_apply(store, &info, (const char *)body);
+    OKV_FREE(body);
+    if (status != OKV_OK) {
+        return status;
+    }
+
+    *out_next = offset + (uint64_t)total;
+    return OKV_OK;
+}
+
+/*
  * Replays records from the file into the map. Strict policy fails on the first
  * invalid record. Repair policy truncates the file at the first invalid record.
  */
@@ -230,81 +335,19 @@ static enum okv_status replay(struct openkv *store, uint64_t file_size)
     int invalid_tail = 0;
 
     while (offset < file_size) {
-        unsigned char prefix[OKV_RECORD_PREFIX_SIZE];
-        struct okv_record_info info;
-        size_t total = 0;
-        size_t key_len;
-        size_t body_len;
-        unsigned char *body;
-        int complete = 0;
+        uint64_t next = offset;
+        int invalid = 0;
         enum okv_status status;
-        uint32_t crc;
-        uint32_t stored_crc;
-        enum hm_status hs;
 
-        if (file_size - offset < (uint64_t)OKV_RECORD_PREFIX_SIZE) {
-            invalid_tail = 1;
-            break;
-        }
-        status = read_exact(store, offset, prefix, sizeof(prefix), &complete);
+        status = replay_one(store, offset, file_size, &next, &invalid);
         if (status != OKV_OK) {
             return status;
         }
-        if (!complete || okv_decode_record_prefix(prefix, &info) != OKV_OK) {
+        if (invalid) {
             invalid_tail = 1;
             break;
         }
-        if (okv_record_total_size(info.key_len, &total) != OKV_OK ||
-            (uint64_t)total > file_size - offset) {
-            invalid_tail = 1;
-            break;
-        }
-
-        key_len = (size_t)info.key_len;
-        body_len = key_len + OKV_RECORD_CRC_SIZE;
-        body = OKV_MALLOC(body_len + 1);
-        if (body == NULL) {
-            return OKV_OUT_OF_MEMORY;
-        }
-        status = read_exact(store, offset + OKV_RECORD_PREFIX_SIZE, body,
-                            body_len, &complete);
-        if (status != OKV_OK) {
-            OKV_FREE(body);
-            return status;
-        }
-        if (!complete) {
-            OKV_FREE(body);
-            invalid_tail = 1;
-            break;
-        }
-
-        crc = okv_crc32_init();
-        crc = okv_crc32_update(crc, prefix, sizeof(prefix));
-        crc = okv_crc32_update(crc, body, key_len);
-        crc = okv_crc32_final(crc);
-        stored_crc = okv_decode_u32le(body + key_len);
-        if (crc != stored_crc || memchr(body, '\0', key_len) != NULL) {
-            OKV_FREE(body);
-            invalid_tail = 1;
-            break;
-        }
-
-        body[key_len] = '\0';
-        if (info.type == OKV_RECORD_TYPE_PUT) {
-            hs = hm_put(store->map, (const char *)body, info.value);
-        } else {
-            /* A REMOVE for an absent key is a valid no-op during replay. */
-            hs = hm_remove(store->map, (const char *)body);
-            if (hs == HM_NOT_FOUND) {
-                hs = HM_OK;
-            }
-        }
-        OKV_FREE(body);
-        if (hs != HM_OK) {
-            return map_status(hs);
-        }
-
-        offset += (uint64_t)total;
+        offset = next;
         valid_end = offset;
     }
 
