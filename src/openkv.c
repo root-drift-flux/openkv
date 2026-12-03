@@ -366,6 +366,99 @@ static enum okv_status replay(struct openkv *store, uint64_t file_size)
     return OKV_OK;
 }
 
+/*
+ * Copies the caller's options, or fills in the defaults when options is NULL.
+ * Each field must hold a legal value, because the store keeps the copy for
+ * every later operation.
+ */
+static enum okv_status parse_options(const struct okv_options *options,
+                                     struct okv_options *out)
+{
+    if (options == NULL) {
+        out->create_if_missing = 0;
+        out->tail_policy = OKV_TAIL_STRICT;
+        out->sync_policy = OKV_SYNC_MANUAL;
+        return OKV_OK;
+    }
+    if (options->create_if_missing != 0 && options->create_if_missing != 1) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (options->tail_policy != OKV_TAIL_STRICT &&
+        options->tail_policy != OKV_TAIL_REPAIR) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    if (options->sync_policy != OKV_SYNC_MANUAL &&
+        options->sync_policy != OKV_SYNC_EACH_WRITE) {
+        return OKV_INVALID_ARGUMENT;
+    }
+    *out = *options;
+    return OKV_OK;
+}
+
+/*
+ * Replaces the copied path with the resolved absolute path. Later operations,
+ * including compaction, use it, so a chdir after open cannot redirect them and
+ * a symbolic link is replaced only through its target.
+ */
+static enum okv_status resolve_store_path(struct openkv *store,
+                                          const char *path)
+{
+    char *resolved = NULL;
+    enum okv_status status;
+
+    status = store->io->resolve(store->io->context, path, &resolved);
+    if (status != OKV_OK) {
+        return status == OKV_OUT_OF_MEMORY ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
+    }
+    OKV_FREE(store->path);
+    store->path = resolved;
+    return OKV_OK;
+}
+
+/*
+ * Writes the header of a file this call created, then syncs the file and the
+ * parent directory before the store is handed to the caller.
+ */
+static enum okv_status create_header(struct openkv *store)
+{
+    const struct okv_io_ops *io = store->io;
+    unsigned char header[OKV_HEADER_SIZE];
+
+    okv_encode_header(header);
+    if (file_write(store, 0, header, sizeof(header)) != OKV_OK ||
+        file_sync(store) != OKV_OK ||
+        io->sync_parent(io->context, store->path) != OKV_OK) {
+        return OKV_IO_ERROR;
+    }
+    store->file_size = OKV_HEADER_SIZE;
+    return OKV_OK;
+}
+
+/* Validates the header of an existing file and replays its records. */
+static enum okv_status load_existing(struct openkv *store)
+{
+    const struct okv_io_ops *io = store->io;
+    uint64_t size = 0;
+    unsigned char header[OKV_HEADER_SIZE];
+    int complete = 0;
+    enum okv_status status;
+
+    if (io->size(io->context, &store->file, &size) != OKV_OK) {
+        return OKV_IO_ERROR;
+    }
+    if (size < (uint64_t)OKV_HEADER_SIZE) {
+        return OKV_CORRUPT;
+    }
+    status = read_exact(store, 0, header, sizeof(header), &complete);
+    if (status != OKV_OK) {
+        return status;
+    }
+    if (!complete || !okv_header_is_valid(header)) {
+        return OKV_CORRUPT;
+    }
+    return replay(store, size);
+}
+
 static enum okv_status open_store(const char *path,
                                   const struct okv_options *options,
                                   struct openkv **out_store,
@@ -376,7 +469,6 @@ static enum okv_status open_store(const char *path,
     enum okv_status status = OKV_OK;
     enum okv_open_mode mode;
     int created = 0;
-    char *resolved = NULL;
 
     if (out_store == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -386,24 +478,9 @@ static enum okv_status open_store(const char *path,
         return OKV_INVALID_ARGUMENT;
     }
 
-    if (options == NULL) {
-        parsed.create_if_missing = 0;
-        parsed.tail_policy = OKV_TAIL_STRICT;
-        parsed.sync_policy = OKV_SYNC_MANUAL;
-    } else {
-        if (options->create_if_missing != 0 &&
-            options->create_if_missing != 1) {
-            return OKV_INVALID_ARGUMENT;
-        }
-        if (options->tail_policy != OKV_TAIL_STRICT &&
-            options->tail_policy != OKV_TAIL_REPAIR) {
-            return OKV_INVALID_ARGUMENT;
-        }
-        if (options->sync_policy != OKV_SYNC_MANUAL &&
-            options->sync_policy != OKV_SYNC_EACH_WRITE) {
-            return OKV_INVALID_ARGUMENT;
-        }
-        parsed = *options;
+    status = parse_options(options, &parsed);
+    if (status != OKV_OK) {
+        return status;
     }
     mode = parsed.create_if_missing ? OKV_OPEN_OR_CREATE : OKV_OPEN_EXISTING;
 
@@ -440,69 +517,33 @@ static enum okv_status open_store(const char *path,
     }
     store->file_open = 1;
 
-    /*
-     * Later operations use the absolute path, so a chdir after open cannot
-     * redirect them and a symbolic link is replaced only through its target.
-     */
-    status = io->resolve(io->context, path, &resolved);
+    status = resolve_store_path(store, path);
     if (status != OKV_OK) {
-        status = status == OKV_OUT_OF_MEMORY ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
-        goto fail_resolved;
+        goto fail_created;
     }
-    OKV_FREE(store->path);
-    store->path = resolved;
-    resolved = NULL;
 
     if (created) {
-        unsigned char header[OKV_HEADER_SIZE];
-        okv_encode_header(header);
-        if (file_write(store, 0, header, sizeof(header)) != OKV_OK ||
-            file_sync(store) != OKV_OK ||
-            io->sync_parent(io->context, store->path) != OKV_OK) {
-            status = OKV_IO_ERROR;
-            goto fail_created;
-        }
-        store->file_size = OKV_HEADER_SIZE;
+        status = create_header(store);
     } else {
-        uint64_t size = 0;
-        unsigned char header[OKV_HEADER_SIZE];
-        int complete = 0;
-
-        if (io->size(io->context, &store->file, &size) != OKV_OK) {
-            status = OKV_IO_ERROR;
-            goto fail;
-        }
-        if (size < (uint64_t)OKV_HEADER_SIZE) {
-            status = OKV_CORRUPT;
-            goto fail;
-        }
-        status = read_exact(store, 0, header, sizeof(header), &complete);
-        if (status != OKV_OK) {
-            goto fail;
-        }
-        if (!complete || !okv_header_is_valid(header)) {
-            status = OKV_CORRUPT;
-            goto fail;
-        }
-        status = replay(store, size);
-        if (status != OKV_OK) {
-            goto fail;
-        }
+        status = load_existing(store);
+    }
+    if (status != OKV_OK) {
+        goto fail_created;
     }
 
     *out_store = store;
     return OKV_OK;
 
-fail_resolved:
-    if (created) {
-        goto fail_created;
-    }
-    goto fail;
-
 fail_created:
-    (void)io->close(io->context, &store->file);
-    store->file_open = 0;
-    (void)io->remove(io->context, store->path);
+    /*
+     * A file this call created must not outlive the failure. A file that was
+     * already there keeps its bytes and is only closed by the path below.
+     */
+    if (created) {
+        (void)io->close(io->context, &store->file);
+        store->file_open = 0;
+        (void)io->remove(io->context, store->path);
+    }
 
 fail:
     if (store->file_open) {
