@@ -114,6 +114,10 @@ static enum okv_status okv_map_status(enum hm_status status)
     }
 }
 
+/*
+ * Copies the path the store keeps for its whole life, so a caller may reuse or
+ * free its own buffer as soon as okv_open returns.
+ */
 static enum okv_status okv_copy_path(const char *path, char **out_path)
 {
     size_t length = strlen(path);
@@ -461,6 +465,10 @@ static enum okv_status okv_load_existing(struct openkv *store)
     return okv_replay(store, size);
 }
 
+/*
+ * Opens a store through the given adapter. okv_open and the testing hook both
+ * end here, so every failure must leave no file behind that this call created.
+ */
 static enum okv_status okv_open_store(const char *path,
                                       const struct okv_options *options,
                                       struct openkv **out_store,
@@ -761,6 +769,10 @@ struct okv_compact_context {
     enum okv_status status;
 };
 
+/*
+ * Writes one live entry as a PUT record. The first failure is kept in the
+ * context so the remaining visits return at once and the caller aborts.
+ */
 static void okv_compact_visit(const char *key, int value, void *context)
 {
     struct okv_compact_context *ctx = context;
@@ -978,7 +990,6 @@ enum okv_status okv_compact(struct openkv *store)
         goto restore;
     }
 
-    /* The replacement succeeded, so the original must be reopened. */
     if (io->open(io->context, store->path, OKV_OPEN_EXISTING, &store->file,
                  &created) != OKV_OK) {
         store->poisoned = 1;

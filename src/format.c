@@ -128,6 +128,7 @@ uint32_t okv_crc32_final(uint32_t crc)
     return crc ^ UINT32_C(0xFFFFFFFF);
 }
 
+/* CRC-32 with the IEEE 802.3 polynomial, as zlib's crc32() computes it. */
 uint32_t okv_crc32(const void *data, size_t length)
 {
     return okv_crc32_final(okv_crc32_update(okv_crc32_init(), data, length));
