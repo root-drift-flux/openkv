@@ -814,20 +814,134 @@ static void restore_original(struct openkv *store, const char *temp_path)
     }
 }
 
-enum okv_status okv_compact(struct openkv *store)
+/*
+ * The store reserves <path>.tmp for compaction, so the caller removes it on
+ * every path out of okv_compact.
+ */
+static enum okv_status compact_temp_path(const char *path, char **out_path)
 {
-    const struct okv_io_ops *io;
-    char *temp_path = NULL;
-    size_t path_len;
+    size_t path_len = strlen(path);
+    char *temp_path;
+
+    if (path_len > SIZE_MAX - OKV_TMP_SUFFIX_LENGTH - 1) {
+        return OKV_CAPACITY_OVERFLOW;
+    }
+    temp_path = OKV_MALLOC(path_len + OKV_TMP_SUFFIX_LENGTH + 1);
+    if (temp_path == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    memcpy(temp_path, path, path_len);
+    memcpy(temp_path + path_len, OKV_TMP_SUFFIX, OKV_TMP_SUFFIX_LENGTH + 1);
+    *out_path = temp_path;
+    return OKV_OK;
+}
+
+/*
+ * Writes the header and every live entry to the temporary file, and reports
+ * the size of the compacted log.
+ */
+static enum okv_status compact_fill(struct openkv *store, struct okv_file *file,
+                                    uint64_t *out_size)
+{
+    const struct okv_io_ops *io = store->io;
+    unsigned char header[OKV_HEADER_SIZE];
+    struct compact_context ctx;
+    enum okv_status status;
+
+    okv_encode_header(header);
+    status = io->write_all_at(io->context, file, 0, header, sizeof(header));
+    if (status != OKV_OK) {
+        return OKV_IO_ERROR;
+    }
+
+    ctx.store = store;
+    ctx.file = file;
+    ctx.offset = OKV_HEADER_SIZE;
+    ctx.status = OKV_OK;
+    if (hm_foreach(store->map, compact_visit, &ctx) != HM_OK) {
+        ctx.status = OKV_IO_ERROR;
+    }
+    if (ctx.status != OKV_OK) {
+        return ctx.status;
+    }
+
+    *out_size = ctx.offset;
+    return OKV_OK;
+}
+
+/*
+ * Builds the whole compacted log in a temporary file and returns with that
+ * file closed. It takes the store's attributes before any byte is written, so
+ * it is never looser than the file it replaces, and it is synced before the
+ * caller renames it into place. A failure removes the temporary file.
+ */
+static enum okv_status compact_build_temp(struct openkv *store,
+                                          const char *temp_path,
+                                          uint64_t *out_size)
+{
+    const struct okv_io_ops *io = store->io;
+    struct okv_attributes attributes;
     struct okv_file temp_file;
     int temp_open = 0;
     int created = 0;
     enum okv_status status;
     enum okv_status close_status;
-    struct compact_context ctx;
-    unsigned char header[OKV_HEADER_SIZE];
+
+    /* Read the store's mode first, so a failure here creates no temp file. */
+    status = io->get_attributes(io->context, &store->file, &attributes);
+    if (status != OKV_OK) {
+        return OKV_IO_ERROR;
+    }
+
+    status = io->open(io->context, temp_path, OKV_OPEN_TRUNCATE, &temp_file,
+                      &created);
+    if (status != OKV_OK) {
+        (void)io->remove(io->context, temp_path);
+        return OKV_IO_ERROR;
+    }
+    temp_open = 1;
+
+    status = io->set_attributes(io->context, &temp_file, &attributes);
+    if (status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort;
+    }
+
+    status = compact_fill(store, &temp_file, out_size);
+    if (status != OKV_OK) {
+        goto abort;
+    }
+
+    status = io->sync(io->context, &temp_file);
+    if (status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort;
+    }
+
+    close_status = io->close(io->context, &temp_file);
+    temp_open = 0;
+    if (close_status != OKV_OK) {
+        status = OKV_IO_ERROR;
+        goto abort;
+    }
+    return OKV_OK;
+
+abort:
+    if (temp_open) {
+        (void)io->close(io->context, &temp_file);
+    }
+    (void)io->remove(io->context, temp_path);
+    return status;
+}
+
+enum okv_status okv_compact(struct openkv *store)
+{
+    const struct okv_io_ops *io;
+    char *temp_path = NULL;
+    int created = 0;
+    enum okv_status status;
+    enum okv_status close_status;
     uint64_t compacted_size = 0;
-    struct okv_attributes attributes;
 
     if (store == NULL) {
         return OKV_INVALID_ARGUMENT;
@@ -837,70 +951,14 @@ enum okv_status okv_compact(struct openkv *store)
     }
     io = store->io;
 
-    path_len = strlen(store->path);
-    if (path_len > SIZE_MAX - OKV_TMP_SUFFIX_LENGTH - 1) {
-        return OKV_CAPACITY_OVERFLOW;
+    status = compact_temp_path(store->path, &temp_path);
+    if (status != OKV_OK) {
+        return status;
     }
-    temp_path = OKV_MALLOC(path_len + OKV_TMP_SUFFIX_LENGTH + 1);
-    if (temp_path == NULL) {
-        return OKV_OUT_OF_MEMORY;
-    }
-    memcpy(temp_path, store->path, path_len);
-    memcpy(temp_path + path_len, OKV_TMP_SUFFIX, OKV_TMP_SUFFIX_LENGTH + 1);
-
-    /* Read the store's mode first, so a failure here creates no temp file. */
-    status = io->get_attributes(io->context, &store->file, &attributes);
+    status = compact_build_temp(store, temp_path, &compacted_size);
     if (status != OKV_OK) {
         OKV_FREE(temp_path);
-        return OKV_IO_ERROR;
-    }
-
-    status = io->open(io->context, temp_path, OKV_OPEN_TRUNCATE, &temp_file,
-                      &created);
-    if (status != OKV_OK) {
-        (void)io->remove(io->context, temp_path);
-        OKV_FREE(temp_path);
-        return OKV_IO_ERROR;
-    }
-    temp_open = 1;
-
-    /* Applied before any byte is written, so the temp file is never looser. */
-    status = io->set_attributes(io->context, &temp_file, &attributes);
-    if (status != OKV_OK) {
-        status = OKV_IO_ERROR;
-        goto abort_temp;
-    }
-
-    okv_encode_header(header);
-    status =
-        io->write_all_at(io->context, &temp_file, 0, header, sizeof(header));
-    if (status != OKV_OK) {
-        status = OKV_IO_ERROR;
-        goto abort_temp;
-    }
-    ctx.store = store;
-    ctx.file = &temp_file;
-    ctx.offset = OKV_HEADER_SIZE;
-    ctx.status = OKV_OK;
-    if (hm_foreach(store->map, compact_visit, &ctx) != HM_OK) {
-        ctx.status = OKV_IO_ERROR;
-    }
-    if (ctx.status != OKV_OK) {
-        status = ctx.status;
-        goto abort_temp;
-    }
-    compacted_size = ctx.offset;
-
-    status = io->sync(io->context, &temp_file);
-    if (status != OKV_OK) {
-        status = OKV_IO_ERROR;
-        goto abort_temp;
-    }
-    close_status = io->close(io->context, &temp_file);
-    temp_open = 0;
-    if (close_status != OKV_OK) {
-        status = OKV_IO_ERROR;
-        goto abort_temp;
+        return status;
     }
 
     /*
@@ -917,7 +975,7 @@ enum okv_status okv_compact(struct openkv *store)
         goto restore;
     }
 
-    /* The replacement succeeded. Reopen the compacted file. */
+    /* The replacement succeeded, so the original must be reopened. */
     if (io->open(io->context, store->path, OKV_OPEN_EXISTING, &store->file,
                  &created) != OKV_OK) {
         store->poisoned = 1;
@@ -940,14 +998,6 @@ restore:
     restore_original(store, temp_path);
     OKV_FREE(temp_path);
     return OKV_IO_ERROR;
-
-abort_temp:
-    if (temp_open) {
-        (void)io->close(io->context, &temp_file);
-    }
-    (void)io->remove(io->context, temp_path);
-    OKV_FREE(temp_path);
-    return status;
 }
 
 size_t okv_size(const struct openkv *store)
