@@ -161,7 +161,7 @@ int okv_header_is_valid(const unsigned char in[OKV_HEADER_SIZE])
            in[12] == (unsigned char)OKV_HEADER_FLAGS;
 }
 
-static int32_t decode_i32(uint32_t raw)
+static int32_t okv_decode_i32(uint32_t raw)
 {
     if (raw <= (uint32_t)INT32_MAX) {
         return (int32_t)raw;
@@ -245,6 +245,6 @@ okv_decode_record_prefix(const unsigned char in[OKV_RECORD_PREFIX_SIZE],
     }
     out->type = type;
     out->key_len = key_len;
-    out->value = decode_i32(raw_value);
+    out->value = okv_decode_i32(raw_value);
     return OKV_OK;
 }
