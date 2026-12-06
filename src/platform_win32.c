@@ -46,6 +46,36 @@ static wchar_t *okv_utf8_to_wide(const char *path)
     return wide;
 }
 
+/*
+ * Converts a UTF-16 string to a newly allocated UTF-8 string. Caller frees it.
+ * length counts wide characters and excludes the terminator.
+ */
+static enum okv_status okv_wide_to_utf8(const wchar_t *wide, int length,
+                                        char **out_utf8)
+{
+    int bytes;
+    char *utf8;
+
+    *out_utf8 = NULL;
+    bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, length,
+                                NULL, 0, NULL, NULL);
+    if (bytes <= 0) {
+        return OKV_IO_ERROR;
+    }
+    utf8 = malloc((size_t)bytes + 1);
+    if (utf8 == NULL) {
+        return OKV_OUT_OF_MEMORY;
+    }
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, length, utf8,
+                            bytes, NULL, NULL) != bytes) {
+        free(utf8);
+        return OKV_IO_ERROR;
+    }
+    utf8[bytes] = '\0';
+    *out_utf8 = utf8;
+    return OKV_OK;
+}
+
 static HANDLE okv_win32_handle(const struct okv_file *file)
 {
     return (HANDLE)file->native;
@@ -66,6 +96,7 @@ static enum okv_status okv_win32_open(void *context, const char *path,
     HANDLE handle = INVALID_HANDLE_VALUE;
     DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     int created = 0;
+    enum okv_status status = OKV_IO_ERROR;
 
     (void)context;
     if (path == NULL || out_file == NULL || out_created == NULL) {
@@ -84,11 +115,11 @@ static enum okv_status okv_win32_open(void *context, const char *path,
                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (handle == INVALID_HANDLE_VALUE) {
             DWORD error = GetLastError();
-            free(wide_path);
-            return (error == ERROR_FILE_NOT_FOUND ||
-                    error == ERROR_PATH_NOT_FOUND)
-                       ? OKV_NOT_FOUND
-                       : OKV_IO_ERROR;
+            status =
+                (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+                    ? OKV_NOT_FOUND
+                    : OKV_IO_ERROR;
+            goto out;
         }
     } else if (mode == OKV_OPEN_TRUNCATE) {
         /* Remove a leftover entry first; CREATE_NEW never reuses one. */
@@ -96,8 +127,7 @@ static enum okv_status okv_win32_open(void *context, const char *path,
         handle = CreateFileW(wide_path, GENERIC_READ | GENERIC_WRITE, share,
                              NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (handle == INVALID_HANDLE_VALUE) {
-            free(wide_path);
-            return OKV_IO_ERROR;
+            goto out;
         }
     } else {
         handle = CreateFileW(wide_path, GENERIC_READ | GENERIC_WRITE, share,
@@ -109,12 +139,10 @@ static enum okv_status okv_win32_open(void *context, const char *path,
                 CreateFileW(wide_path, GENERIC_READ | GENERIC_WRITE, share,
                             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
             if (handle == INVALID_HANDLE_VALUE) {
-                free(wide_path);
-                return OKV_IO_ERROR;
+                goto out;
             }
         } else {
-            free(wide_path);
-            return OKV_IO_ERROR;
+            goto out;
         }
     }
     free(wide_path);
@@ -126,6 +154,10 @@ static enum okv_status okv_win32_open(void *context, const char *path,
     out_file->native = (intptr_t)handle;
     *out_created = created;
     return OKV_OK;
+
+out:
+    free(wide_path);
+    return status;
 }
 
 static enum okv_status okv_win32_close(void *context, struct okv_file *file)
@@ -324,8 +356,7 @@ static enum okv_status okv_win32_resolve(void *context, const char *path,
     wchar_t *full;
     DWORD needed;
     DWORD written;
-    int bytes;
-    char *utf8;
+    enum okv_status status;
 
     (void)context;
     if (path == NULL || out_path == NULL) {
@@ -352,27 +383,10 @@ static enum okv_status okv_win32_resolve(void *context, const char *path,
         free(full);
         return OKV_IO_ERROR;
     }
-    bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full,
-                                (int)written, NULL, 0, NULL, NULL);
-    if (bytes <= 0) {
-        free(full);
-        return OKV_IO_ERROR;
-    }
-    utf8 = malloc((size_t)bytes + 1);
-    if (utf8 == NULL) {
-        free(full);
-        return OKV_OUT_OF_MEMORY;
-    }
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, (int)written,
-                            utf8, bytes, NULL, NULL) != bytes) {
-        free(full);
-        free(utf8);
-        return OKV_IO_ERROR;
-    }
-    utf8[bytes] = '\0';
+
+    status = okv_wide_to_utf8(full, (int)written, out_path);
     free(full);
-    *out_path = utf8;
-    return OKV_OK;
+    return status;
 }
 
 /*
