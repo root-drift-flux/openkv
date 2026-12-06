@@ -141,7 +141,7 @@ static enum okv_status okv_key_length_checked(const char *key,
 {
     size_t length = 0;
     while (key[length] != '\0') {
-        if (length == OKV_MAX_KEY_LENGTH) {
+        if (length == (size_t)OKV_MAX_KEY_LENGTH) {
             return OKV_CAPACITY_OVERFLOW;
         }
         length++;
@@ -784,7 +784,7 @@ static void okv_compact_visit(const char *key, int value, void *context)
         return;
     }
     key_len_size = strlen(key);
-    if (key_len_size > OKV_MAX_KEY_LENGTH) {
+    if (key_len_size > (size_t)OKV_MAX_KEY_LENGTH) {
         ctx->status = OKV_CAPACITY_OVERFLOW;
         return;
     }
