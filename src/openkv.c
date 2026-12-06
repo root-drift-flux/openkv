@@ -9,15 +9,15 @@
 
 #if CHAR_BIT != 8
 #error "openkv requires 8-bit bytes"
-#endif
+#endif /* CHAR_BIT != 8 */
 
 #if !defined(UINT64_MAX)
 #error "openkv requires an exact 64-bit unsigned integer type"
-#endif
+#endif /* UINT64_MAX */
 
 #if INT_MAX != 2147483647
 #error "openkv requires 32-bit int values"
-#endif
+#endif /* INT_MAX != 2147483647 */
 
 #define OKV_TMP_SUFFIX ".tmp"
 #define OKV_TMP_SUFFIX_LENGTH 4u
@@ -61,7 +61,7 @@ static void *okv_test_malloc(size_t size)
 #else
 #define OKV_MALLOC(size) malloc(size)
 #define OKV_FREE(ptr) free(ptr)
-#endif
+#endif /* OPENKV_TESTING */
 
 struct openkv {
     struct hashmap *map;
@@ -141,7 +141,7 @@ static enum okv_status okv_key_length_checked(const char *key,
 {
     size_t length = 0;
     while (key[length] != '\0') {
-        if (length == (size_t)OKV_MAX_KEY_LENGTH) {
+        if (length == OKV_MAX_KEY_LENGTH) {
             return OKV_CAPACITY_OVERFLOW;
         }
         length++;
@@ -181,9 +181,9 @@ static enum okv_status okv_read_exact(struct openkv *store, uint64_t offset,
     *complete = 0;
     while (got < length) {
         size_t more = 0;
-        enum okv_status status = store->io->read_at(
-            store->io->context, &store->file, offset + (uint64_t)got,
-            buffer + got, length - got, &more);
+        enum okv_status status =
+            store->io->read_at(store->io->context, &store->file, offset + got,
+                               buffer + got, length - got, &more);
         if (status != OKV_OK || more > length - got) {
             return OKV_IO_ERROR;
         }
@@ -283,7 +283,7 @@ static enum okv_status okv_replay_one(struct openkv *store, uint64_t offset,
 
     *out_invalid = 0;
 
-    if (file_size - offset < (uint64_t)OKV_RECORD_PREFIX_SIZE) {
+    if (file_size - offset < OKV_RECORD_PREFIX_SIZE) {
         *out_invalid = 1;
         return OKV_OK;
     }
@@ -296,12 +296,12 @@ static enum okv_status okv_replay_one(struct openkv *store, uint64_t offset,
         return OKV_OK;
     }
     if (okv_record_total_size(info.key_len, &total) != OKV_OK ||
-        (uint64_t)total > file_size - offset) {
+        total > file_size - offset) {
         *out_invalid = 1;
         return OKV_OK;
     }
 
-    body_len = (size_t)info.key_len + OKV_RECORD_CRC_SIZE;
+    body_len = info.key_len + OKV_RECORD_CRC_SIZE;
     body = OKV_MALLOC(body_len + 1);
     if (body == NULL) {
         return OKV_OUT_OF_MEMORY;
@@ -326,7 +326,7 @@ static enum okv_status okv_replay_one(struct openkv *store, uint64_t offset,
         return status;
     }
 
-    *out_next = offset + (uint64_t)total;
+    *out_next = offset + total;
     return OKV_OK;
 }
 
@@ -452,7 +452,7 @@ static enum okv_status okv_load_existing(struct openkv *store)
     if (io->size(io->context, &store->file, &size) != OKV_OK) {
         return OKV_IO_ERROR;
     }
-    if (size < (uint64_t)OKV_HEADER_SIZE) {
+    if (size < OKV_HEADER_SIZE) {
         return OKV_CORRUPT;
     }
     status = okv_read_exact(store, 0, header, sizeof(header), &complete);
@@ -580,8 +580,7 @@ enum okv_status okv_open_with_ops(const char *path,
 {
     return okv_open_store(path, options, out_store, io);
 }
-#endif
-
+#endif /* OPENKV_TESTING */
 void okv_close(struct openkv *store)
 {
     if (store == NULL) {
@@ -647,7 +646,7 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value)
     if (status != OKV_OK) {
         return status;
     }
-    if (store->file_size > UINT64_MAX - (uint64_t)record_size) {
+    if (store->file_size > UINT64_MAX - record_size) {
         OKV_FREE(record);
         return OKV_CAPACITY_OVERFLOW;
     }
@@ -684,7 +683,7 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value)
         return OKV_IO_ERROR;
     }
     OKV_FREE(record);
-    store->file_size = prior_size + (uint64_t)record_size;
+    store->file_size = prior_size + record_size;
     return okv_sync_after_write(store);
 }
 
@@ -723,7 +722,7 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
     if (status != OKV_OK) {
         return status;
     }
-    if (store->file_size > UINT64_MAX - (uint64_t)record_size) {
+    if (store->file_size > UINT64_MAX - record_size) {
         OKV_FREE(record);
         return OKV_CAPACITY_OVERFLOW;
     }
@@ -737,7 +736,7 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
         return OKV_IO_ERROR;
     }
     OKV_FREE(record);
-    store->file_size = prior_size + (uint64_t)record_size;
+    store->file_size = prior_size + record_size;
 
     hs = hm_remove(store->map, key);
     if (hs != HM_OK) {
@@ -785,7 +784,7 @@ static void okv_compact_visit(const char *key, int value, void *context)
         return;
     }
     key_len_size = strlen(key);
-    if (key_len_size > (size_t)OKV_MAX_KEY_LENGTH) {
+    if (key_len_size > OKV_MAX_KEY_LENGTH) {
         ctx->status = OKV_CAPACITY_OVERFLOW;
         return;
     }
@@ -795,7 +794,7 @@ static void okv_compact_visit(const char *key, int value, void *context)
         ctx->status = status;
         return;
     }
-    if (ctx->offset > UINT64_MAX - (uint64_t)record_size) {
+    if (ctx->offset > UINT64_MAX - record_size) {
         OKV_FREE(record);
         ctx->status = OKV_CAPACITY_OVERFLOW;
         return;
@@ -805,7 +804,7 @@ static void okv_compact_visit(const char *key, int value, void *context)
                                      record_size) != OKV_OK) {
         ctx->status = OKV_IO_ERROR;
     } else {
-        ctx->offset += (uint64_t)record_size;
+        ctx->offset += record_size;
     }
     OKV_FREE(record);
 }

@@ -3,16 +3,16 @@
 /* macOS hides O_NOFOLLOW unless _DARWIN_C_SOURCE is set. */
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE 1
-#endif
+#endif /* __APPLE__ */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
-#endif
+#endif /* _POSIX_C_SOURCE */
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
-#endif
+#endif /* _XOPEN_SOURCE */
 #ifndef _FILE_OFFSET_BITS
 #define _FILE_OFFSET_BITS 64
-#endif
+#endif /* _FILE_OFFSET_BITS */
 /* NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 
 #include <errno.h>
@@ -30,7 +30,7 @@
 
 #if !defined(INT64_MAX)
 #error "openkv POSIX adapter requires a 64-bit signed off_t range"
-#endif
+#endif /* INT64_MAX */
 
 /*
  * Every descriptor is close-on-exec. O_NONBLOCK and O_NOCTTY keep a FIFO or a
@@ -109,7 +109,7 @@ static enum okv_status okv_posix_open(void *context, const char *path,
         (void)close(fd);
         return OKV_IO_ERROR;
     }
-    out_file->native = (intptr_t)fd;
+    out_file->native = fd;
     *out_created = created;
     return OKV_OK;
 }
@@ -317,8 +317,8 @@ okv_posix_get_attributes(void *context, struct okv_file *file,
         return OKV_IO_ERROR;
     }
     out_attributes->mode = (uint32_t)(info.st_mode & 0777);
-    out_attributes->uid = (uint64_t)info.st_uid;
-    out_attributes->gid = (uint64_t)info.st_gid;
+    out_attributes->uid = info.st_uid;
+    out_attributes->gid = info.st_gid;
     return OKV_OK;
 }
 
@@ -341,8 +341,7 @@ okv_posix_set_attributes(void *context, struct okv_file *file,
     }
     mode = (mode_t)attributes->mode;
     if (fchown(fd, (uid_t)attributes->uid, (gid_t)attributes->gid) != 0 &&
-        ((uint64_t)info.st_uid != attributes->uid ||
-         (uint64_t)info.st_gid != attributes->gid)) {
+        (info.st_uid != attributes->uid || info.st_gid != attributes->gid)) {
         /*
          * The owner or group cannot be restored, so the file is now in a class
          * the original did not have. Keep only the bits that all three classes

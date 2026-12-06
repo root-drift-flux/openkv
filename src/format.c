@@ -6,15 +6,15 @@
 
 #if CHAR_BIT != 8
 #error "openkv requires 8-bit bytes"
-#endif
+#endif /* CHAR_BIT != 8 */
 
 #if !defined(UINT64_MAX)
 #error "openkv requires an exact 64-bit unsigned integer type"
-#endif
+#endif /* UINT64_MAX */
 
 #if !defined(INT32_MAX) || INT_MAX != 2147483647
 #error "openkv requires 32-bit signed int values"
-#endif
+#endif /* INT32_MAX, INT_MAX */
 
 /* File magic shared by the header writer and the header validator. */
 static const unsigned char okv_magic[8] = { 'O', 'P', 'E', 'N',
@@ -151,14 +151,14 @@ uint32_t okv_decode_u32le(const unsigned char in[4])
 void okv_encode_header(unsigned char out[OKV_HEADER_SIZE])
 {
     memcpy(out, okv_magic, sizeof(okv_magic));
-    okv_encode_u32le(out + 8, (uint32_t)OKV_FORMAT_VERSION);
+    okv_encode_u32le(out + 8, OKV_FORMAT_VERSION);
     out[12] = (unsigned char)OKV_HEADER_FLAGS;
 }
 
 int okv_header_is_valid(const unsigned char in[OKV_HEADER_SIZE])
 {
     return memcmp(in, okv_magic, sizeof(okv_magic)) == 0 &&
-           okv_decode_u32le(in + 8) == (uint32_t)OKV_FORMAT_VERSION &&
+           okv_decode_u32le(in + 8) == OKV_FORMAT_VERSION &&
            in[12] == (unsigned char)OKV_HEADER_FLAGS;
 }
 
@@ -175,12 +175,11 @@ enum okv_status okv_record_total_size(uint32_t key_len, size_t *out_size)
     if (out_size == NULL) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (key_len > (uint32_t)OKV_MAX_KEY_LENGTH) {
+    if (key_len > OKV_MAX_KEY_LENGTH) {
         return OKV_CORRUPT;
     }
-    uint64_t total = (uint64_t)OKV_RECORD_PREFIX_SIZE + (uint64_t)key_len +
-                     (uint64_t)OKV_RECORD_CRC_SIZE;
-    if (total > (uint64_t)SIZE_MAX) {
+    uint64_t total = OKV_RECORD_PREFIX_SIZE + key_len + OKV_RECORD_CRC_SIZE;
+    if (total > SIZE_MAX) {
         return OKV_CAPACITY_OVERFLOW;
     }
     *out_size = (size_t)total;
@@ -201,7 +200,7 @@ enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
     if (type == OKV_RECORD_TYPE_REMOVE && value != 0) {
         return OKV_INVALID_ARGUMENT;
     }
-    if (key_len > (uint32_t)OKV_MAX_KEY_LENGTH) {
+    if (key_len > OKV_MAX_KEY_LENGTH) {
         return OKV_CAPACITY_OVERFLOW;
     }
     size_t total = 0;
@@ -219,7 +218,7 @@ enum okv_status okv_encode_record(unsigned char *out, size_t capacity,
     if (key_len > 0) {
         memcpy(out + OKV_RECORD_PREFIX_SIZE, key, key_len);
     }
-    uint32_t crc = okv_crc32(out, OKV_RECORD_PREFIX_SIZE + (size_t)key_len);
+    uint32_t crc = okv_crc32(out, OKV_RECORD_PREFIX_SIZE + key_len);
     okv_encode_u32le(out + OKV_RECORD_PREFIX_SIZE + key_len, crc);
     *out_size = total;
     return OKV_OK;
@@ -238,7 +237,7 @@ okv_decode_record_prefix(const unsigned char in[OKV_RECORD_PREFIX_SIZE],
     if (type != OKV_RECORD_TYPE_PUT && type != OKV_RECORD_TYPE_REMOVE) {
         return OKV_CORRUPT;
     }
-    if (key_len > (uint32_t)OKV_MAX_KEY_LENGTH) {
+    if (key_len > OKV_MAX_KEY_LENGTH) {
         return OKV_CORRUPT;
     }
     if (type == OKV_RECORD_TYPE_REMOVE && raw_value != 0) {

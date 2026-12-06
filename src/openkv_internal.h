@@ -123,6 +123,5 @@ enum okv_status okv_open_with_ops(const char *path,
                                   const struct okv_io_ops *io);
 void okv_test_fail_allocation_after(size_t successful_allocations);
 void okv_test_allow_all_allocations(void);
-#endif
-
+#endif /* OPENKV_TESTING */
 #endif
