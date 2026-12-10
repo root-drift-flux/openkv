@@ -11,13 +11,13 @@ extern "C" {
 #define OKV_MAX_KEY_LENGTH (1024u * 1024u)
 
 enum okv_status {
-    OKV_OK = 0,
-    OKV_NOT_FOUND = 1,
-    OKV_INVALID_ARGUMENT = -1,
-    OKV_OUT_OF_MEMORY = -2,
-    OKV_IO_ERROR = -3,
-    OKV_CORRUPT = -4,
-    OKV_CAPACITY_OVERFLOW = -5
+	OKV_OK = 0,
+	OKV_NOT_FOUND = 1,
+	OKV_INVALID_ARGUMENT = -1,
+	OKV_OUT_OF_MEMORY = -2,
+	OKV_IO_ERROR = -3,
+	OKV_CORRUPT = -4,
+	OKV_CAPACITY_OVERFLOW = -5
 };
 
 /* Returns a stable string for a known status, or "unknown status". */
@@ -30,9 +30,9 @@ enum okv_tail_policy { OKV_TAIL_STRICT = 0, OKV_TAIL_REPAIR = 1 };
 enum okv_sync_policy { OKV_SYNC_MANUAL = 0, OKV_SYNC_EACH_WRITE = 1 };
 
 struct okv_options {
-    int create_if_missing;            /* 0 = fail if missing, 1 = create */
-    enum okv_tail_policy tail_policy; /* strict default */
-    enum okv_sync_policy sync_policy; /* manual default */
+	int create_if_missing;		  /* 0 = fail if missing, 1 = create */
+	enum okv_tail_policy tail_policy; /* strict default */
+	enum okv_sync_policy sync_policy; /* manual default */
 };
 
 /*
@@ -59,7 +59,7 @@ struct openkv;
  * the working directory after open does not affect the store.
  */
 enum okv_status okv_open(const char *path, const struct okv_options *options,
-                         struct openkv **out_store);
+			 struct openkv **out_store);
 
 /*
  * Closes the store and frees all memory it owns. Passing NULL is allowed.
@@ -80,7 +80,7 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value);
  * leaves *out_value unchanged when absent.
  */
 enum okv_status okv_get(const struct openkv *store, const char *key,
-                        int *out_value);
+			int *out_value);
 
 /*
  * Removes an existing key and appends a REMOVE record. Returns OKV_NOT_FOUND
@@ -128,7 +128,7 @@ typedef void (*okv_visit_fn)(const char *key, int value, void *context);
 
 /* Returns OKV_INVALID_ARGUMENT when store or visit is NULL. */
 enum okv_status okv_foreach(const struct openkv *store, okv_visit_fn visit,
-                            void *context);
+			    void *context);
 
 #ifdef __cplusplus
 }
