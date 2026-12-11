@@ -24,7 +24,7 @@ if(OPENKV_USE_FETCHCONTENT)
     include(FetchContent)
     FetchContent_Declare(openhash
         GIT_REPOSITORY https://github.com/root-drift-flux/openhash.git
-        GIT_TAG f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+        GIT_TAG c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
     )
     FetchContent_MakeAvailable(openhash)
     if(NOT OPENKV_OPENHASH_SOURCE_DIR)

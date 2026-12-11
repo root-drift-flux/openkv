@@ -41,7 +41,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install openhash
         shell: bash
@@ -72,7 +72,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Run sanitizer suite
         run: make sanitize OPENHASH_DIR=deps/openhash CC=clang
@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install openhash
         shell: bash
@@ -138,7 +138,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
@@ -156,7 +156,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install tools
         run: |
@@ -183,7 +183,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Run bounded fuzzing
         run: make fuzz OPENHASH_DIR=deps/openhash FUZZ_CC=clang FUZZ_TIME=5
@@ -199,7 +199,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install openhash
         run: |
@@ -229,7 +229,7 @@ jobs:
         with:
           persist-credentials: false
           repository: root-drift-flux/openhash
-          ref: f6d915ebad7bccf6e2bd7a6bc34bc063d9936117 # v2.0.0
+          ref: c32b406df1c8fab1274245721da24e14bbd5826c # v2.0.0
           path: deps/openhash
       - name: Install 32-bit toolchain
         run: sudo apt-get update && sudo apt-get install -y gcc-multilib
