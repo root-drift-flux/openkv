@@ -5,7 +5,7 @@ kept in memory, and every change is appended to a log file that is replayed on
 open. It is built on [openhash](https://github.com/root-drift-flux/openhash)
 v2.0.0.
 
-Version: 1.0.0. Public API: `openkv.h`.
+Version: 1.0.1. Public API: `openkv.h`.
 
 ## Example
 
