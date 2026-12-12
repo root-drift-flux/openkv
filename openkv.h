@@ -52,8 +52,10 @@ struct openkv;
  * OKV_SYNC_MANUAL. out_store must be non-NULL and is set to NULL on error.
  * Returns OKV_NOT_FOUND when the file is missing and creation is disabled.
  * Existing files are validated and replayed. A missing file is created with a
- * synced header when create_if_missing is 1. Opening the same file twice does
- * not lock it; see the note on the store type. The path is resolved to an
+ * synced header when create_if_missing is 1; on POSIX a new file is created
+ * with mode 0600 subject to the umask. An interrupted creation can leave an
+ * empty file, which later opens report as corrupt. Opening the same file twice
+ * does not lock it; see the note on the store type. The path is resolved to an
  * absolute path when the store is opened, following symbolic links on POSIX.
  * Later operations, including compaction, use that resolved path, so changing
  * the working directory after open does not affect the store.
@@ -77,7 +79,8 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value);
 
 /*
  * Looks up key and writes *out_value when found. Returns OKV_NOT_FOUND and
- * leaves *out_value unchanged when absent.
+ * leaves *out_value unchanged when absent, and OKV_CAPACITY_OVERFLOW when the
+ * key is longer than OKV_MAX_KEY_LENGTH.
  */
 enum okv_status okv_get(const struct openkv *store, const char *key,
 			int *out_value);
@@ -121,8 +124,9 @@ size_t okv_size(const struct openkv *store);
 
 /*
  * Visits every live entry in unspecified order. Keys are borrowed for the
- * duration of the callback and must not be retained. The store must not be
- * modified or freed during traversal. context may be NULL.
+ * duration of the callback and must not be retained. Calling okv_put,
+ * okv_remove, or okv_compact from the callback returns OKV_INVALID_ARGUMENT.
+ * The store must not be closed during traversal. context may be NULL.
  */
 typedef void (*okv_visit_fn)(const char *key, int value, void *context);
 

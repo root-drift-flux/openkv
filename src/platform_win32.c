@@ -30,6 +30,8 @@ static wchar_t *okv_utf8_to_wide(const char *path)
 	if (needed <= 0)
 		return NULL;
 	wide_count = (size_t)needed + 1;
+	if (wide_count > SIZE_MAX / sizeof(wchar_t))
+		return NULL;
 	wide = malloc(wide_count * sizeof(wchar_t));
 	if (wide == NULL)
 		return NULL;
@@ -157,13 +159,14 @@ out:
 
 static enum okv_status okv_win32_close(void *context, struct okv_file *file)
 {
+	HANDLE handle;
+
 	(void)context;
-	if (file == NULL)
+	if (file == NULL || file->native == (intptr_t)INVALID_HANDLE_VALUE)
 		return OKV_INVALID_ARGUMENT;
-	if (CloseHandle(okv_win32_handle(file)) == 0)
-		return OKV_IO_ERROR;
+	handle = okv_win32_handle(file);
 	file->native = (intptr_t)INVALID_HANDLE_VALUE;
-	return OKV_OK;
+	return CloseHandle(handle) != 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
 static enum okv_status okv_win32_read_at(void *context, struct okv_file *file,
@@ -176,6 +179,9 @@ static enum okv_status okv_win32_read_at(void *context, struct okv_file *file,
 	if (file == NULL || buffer == NULL || out_read == NULL)
 		return OKV_INVALID_ARGUMENT;
 	*out_read = 0;
+	if (offset > (uint64_t)INT64_MAX ||
+	    (uint64_t)length > (uint64_t)INT64_MAX - offset)
+		return OKV_IO_ERROR;
 	while (total < length) {
 		size_t remaining = length - total;
 		DWORD chunk = remaining > (size_t)UINT32_MAX ? UINT32_MAX
@@ -210,6 +216,9 @@ okv_win32_write_all_at(void *context, struct okv_file *file, uint64_t offset,
 	(void)context;
 	if (file == NULL || (buffer == NULL && length > 0))
 		return OKV_INVALID_ARGUMENT;
+	if (offset > (uint64_t)INT64_MAX ||
+	    (uint64_t)length > (uint64_t)INT64_MAX - offset)
+		return OKV_IO_ERROR;
 	while (total < length) {
 		size_t remaining = length - total;
 		DWORD chunk = remaining > (size_t)UINT32_MAX ? UINT32_MAX

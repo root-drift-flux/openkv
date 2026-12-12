@@ -71,6 +71,7 @@ struct openkv {
 	const struct okv_io_ops *io;
 	uint64_t file_size;
 	int poisoned;
+	unsigned int iterating;
 };
 
 const char *okv_status_string(enum okv_status status)
@@ -491,6 +492,7 @@ static enum okv_status okv_open_store(const char *path,
 	store->io = io;
 	store->file_size = 0;
 	store->poisoned = 0;
+	store->iterating = 0;
 
 	status = okv_copy_path(path, &store->path);
 	if (status != OKV_OK)
@@ -578,8 +580,14 @@ void okv_close(struct openkv *store)
 enum okv_status okv_get(const struct openkv *store, const char *key,
 			int *out_value)
 {
+	uint32_t key_len = 0;
+	enum okv_status status;
+
 	if (store == NULL || key == NULL || out_value == NULL)
 		return OKV_INVALID_ARGUMENT;
+	status = okv_key_length_checked(key, &key_len);
+	if (status != OKV_OK)
+		return status;
 	return okv_map_status(hm_get(store->map, key, out_value));
 }
 
@@ -610,7 +618,7 @@ enum okv_status okv_put(struct openkv *store, const char *key, int value)
 	uint64_t prior_size;
 	enum okv_status status;
 
-	if (store == NULL || key == NULL)
+	if (store == NULL || key == NULL || store->iterating > 0)
 		return OKV_INVALID_ARGUMENT;
 	status = okv_key_length_checked(key, &key_len);
 	if (status != OKV_OK)
@@ -672,7 +680,7 @@ enum okv_status okv_remove(struct openkv *store, const char *key)
 	uint64_t prior_size;
 	enum okv_status status;
 
-	if (store == NULL || key == NULL)
+	if (store == NULL || key == NULL || store->iterating > 0)
 		return OKV_INVALID_ARGUMENT;
 	status = okv_key_length_checked(key, &key_len);
 	if (status != OKV_OK)
@@ -916,7 +924,7 @@ enum okv_status okv_compact(struct openkv *store)
 	enum okv_status close_status;
 	uint64_t compacted_size = 0;
 
-	if (store == NULL)
+	if (store == NULL || store->iterating > 0)
 		return OKV_INVALID_ARGUMENT;
 	if (store->poisoned)
 		return OKV_IO_ERROR;
@@ -976,7 +984,13 @@ size_t okv_size(const struct openkv *store)
 enum okv_status okv_foreach(const struct openkv *store, okv_visit_fn visit,
 			    void *context)
 {
+	struct openkv *mutable_store = (struct openkv *)store;
+	enum okv_status status;
+
 	if (store == NULL || visit == NULL)
 		return OKV_INVALID_ARGUMENT;
-	return okv_map_status(hm_foreach(store->map, visit, context));
+	mutable_store->iterating++;
+	status = okv_map_status(hm_foreach(store->map, visit, context));
+	mutable_store->iterating--;
+	return status;
 }

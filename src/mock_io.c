@@ -3,8 +3,7 @@
 
 #include "mock_io.h"
 
-#define OKV_MOCK_NEW_MODE 0644u
-#define OKV_MOCK_TEMP_MODE 0600u
+#define OKV_MOCK_NEW_MODE 0600u
 #define OKV_MOCK_OWNER 1000u
 
 static int mock_path_fits(const char *path)
@@ -206,9 +205,7 @@ static enum okv_status mock_open(void *context, const char *path,
 		memset(&io->files[index], 0, sizeof(io->files[index]));
 		io->files[index].used = 1;
 		memcpy(io->files[index].path, path, strlen(path) + 1);
-		io->files[index].mode = mode == OKV_OPEN_TRUNCATE
-						? OKV_MOCK_TEMP_MODE
-						: OKV_MOCK_NEW_MODE;
+		io->files[index].mode = OKV_MOCK_NEW_MODE;
 		io->files[index].uid = OKV_MOCK_OWNER;
 		io->files[index].gid = OKV_MOCK_OWNER;
 		created = mode == OKV_OPEN_OR_CREATE;
@@ -217,7 +214,7 @@ static enum okv_status mock_open(void *context, const char *path,
 		 * mode. */
 		if (!mock_resize(&io->files[index], 0))
 			return OKV_IO_ERROR;
-		io->files[index].mode = OKV_MOCK_TEMP_MODE;
+		io->files[index].mode = OKV_MOCK_NEW_MODE;
 	}
 
 	io->files[index].open_count++;

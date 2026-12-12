@@ -96,6 +96,13 @@ package files. See `CMakeLists.txt`.
   log.
 - Compaction is atomic with respect to the file path on POSIX and Windows. The
   full behavior, including failure cases, is in `docs/DESIGN.md`.
+- On POSIX a new store is created with mode 0600, subject to the umask; an
+  existing store keeps its permissions through compaction.
+- An interrupted creation can leave an empty file at the store path. Later
+  opens report `OKV_CORRUPT` until the file is removed.
+- Calling `okv_put`, `okv_remove`, or `okv_compact` from an `okv_foreach`
+  callback returns `OKV_INVALID_ARGUMENT`. Closing the store during traversal
+  is not allowed.
 - macOS `fsync` does not flush the drive's write cache. Windows does not sync the
   parent directory after creating a file.
 - A store is not thread-safe.

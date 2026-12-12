@@ -534,6 +534,10 @@ static void test_key_limits(void)
 	memset(key, 'm', (size_t)OKV_MAX_KEY_LENGTH + 1u);
 	key[(size_t)OKV_MAX_KEY_LENGTH + 1u] = '\0';
 	CHECK(okv_put(s, key, 1) == OKV_CAPACITY_OVERFLOW);
+	value = 123;
+	CHECK(okv_get(s, key, &value) == OKV_CAPACITY_OVERFLOW);
+	CHECK(value == 123);
+	CHECK(okv_remove(s, key) == OKV_CAPACITY_OVERFLOW);
 	key[(size_t)OKV_MAX_KEY_LENGTH] = '\0';
 	CHECK(okv_put(s, key, -1) == OKV_OK);
 	CHECK(okv_sync(s) == OKV_OK);
@@ -770,6 +774,13 @@ static void test_permissions_kept_by_compaction(void)
 
 	old_umask = umask(022);
 	make_path(path, sizeof(path), "perm");
+	/* A newly created store is private to its owner. */
+	remove_test_files(path);
+	options.create_if_missing = 1;
+	s = open_ok(path, &options);
+	CHECK(stat(path, &info) == 0);
+	CHECK((info.st_mode & 0777) == 0600);
+	okv_close(s);
 	for (size_t i = 0; i < 2; i++) {
 		remove_test_files(path);
 		options.create_if_missing = 1;

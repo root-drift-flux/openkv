@@ -91,7 +91,7 @@ static enum okv_status okv_posix_open(void *context, const char *path,
 			return OKV_IO_ERROR;
 	} else {
 		fd = okv_posix_retry_open(path, O_RDWR | O_CREAT | O_EXCL,
-					  0666);
+					  0600);
 		if (fd >= 0) {
 			created = 1;
 		} else if (errno == EEXIST) {
@@ -132,7 +132,8 @@ static enum okv_status okv_posix_read_at(void *context, struct okv_file *file,
 	if (file == NULL || buffer == NULL || out_read == NULL)
 		return OKV_INVALID_ARGUMENT;
 	*out_read = 0;
-	if (offset > (uint64_t)INT64_MAX)
+	if (offset > (uint64_t)INT64_MAX ||
+	    (uint64_t)length > (uint64_t)INT64_MAX - offset)
 		return OKV_IO_ERROR;
 	while (total < length) {
 		ssize_t count = pread((int)file->native, buffer + total,
@@ -249,7 +250,6 @@ static enum okv_status okv_posix_sync_parent(void *context, const char *path)
 	const char *dir_path = ".";
 	int fd;
 	int sync_result;
-	int close_result;
 
 	(void)context;
 	if (path == NULL)
@@ -275,9 +275,10 @@ static enum okv_status okv_posix_sync_parent(void *context, const char *path)
 	do {
 		sync_result = fsync(fd);
 	} while (sync_result != 0 && errno == EINTR);
-	close_result = close(fd);
+	/* Closing a read-only directory fd cannot undo a successful fsync. */
+	(void)close(fd);
 	free(directory);
-	return (sync_result == 0 && close_result == 0) ? OKV_OK : OKV_IO_ERROR;
+	return sync_result == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
 static enum okv_status

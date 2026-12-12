@@ -143,6 +143,7 @@ Compaction must not change who can read or write the store.
 
 - The store's permission bits and owner are read before the temporary file is
   created. If that read fails, compaction fails and no temporary file exists.
+- On POSIX, a new store file is created with mode 0600 (subject to the umask).
 - On POSIX, the temporary file is created exclusively with mode 0600. Its owner
   and group are then set to the store's (`fchown`), and its mode is set to the
   store's rwx bits (`fchmod`). Both happen before any byte is written, so the

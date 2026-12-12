@@ -1141,6 +1141,62 @@ static void test_resolve_faults(void)
 	okv_mock_destroy(&io);
 }
 
+struct foreach_mutation {
+	struct openkv *store;
+	int visits;
+	enum okv_status put_status;
+	enum okv_status remove_status;
+	enum okv_status compact_status;
+};
+
+static void visit_try_mutations(const char *key, int value, void *context)
+{
+	struct foreach_mutation *probe = context;
+
+	(void)key;
+	(void)value;
+	probe->visits++;
+	probe->put_status = okv_put(probe->store, "new-key", 7);
+	probe->remove_status = okv_remove(probe->store, "alpha");
+	probe->compact_status = okv_compact(probe->store);
+}
+
+/* Mutating calls made from inside okv_foreach are refused. */
+static void test_foreach_rejects_mutations(void)
+{
+	struct okv_mock_io io;
+	struct openkv *s;
+	struct model m;
+	struct bytes before;
+	struct foreach_mutation probe;
+
+	memset(&m, 0, sizeof(m));
+	m.present[0] = m.present[1] = 1;
+	m.value[0] = 1;
+	m.value[1] = 2;
+	okv_mock_init(&io);
+	s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+	CHECK(okv_put(s, "alpha", 1) == OKV_OK);
+	CHECK(okv_put(s, "beta", 2) == OKV_OK);
+	before = snapshot(&io, MP);
+
+	probe.store = s;
+	probe.visits = 0;
+	probe.put_status = OKV_OK;
+	probe.remove_status = OKV_OK;
+	probe.compact_status = OKV_OK;
+	CHECK(okv_foreach(s, visit_try_mutations, &probe) == OKV_OK);
+	CHECK(probe.visits == 2);
+	CHECK(probe.put_status == OKV_INVALID_ARGUMENT);
+	CHECK(probe.remove_status == OKV_INVALID_ARGUMENT);
+	CHECK(probe.compact_status == OKV_INVALID_ARGUMENT);
+	verify_store(s, &m);
+	expect_same_bytes(&io, MP, before);
+	free_bytes(before);
+	okv_close(s);
+	okv_mock_destroy(&io);
+}
+
 static void test_put_remove_faults(void)
 {
 	struct okv_mock_io io;
@@ -2041,6 +2097,7 @@ int main(int argc, char **argv)
 	test_resolve_faults();
 	test_repair_then_put();
 
+	test_foreach_rejects_mutations();
 	test_put_remove_faults();
 	test_remove_rollback_poison();
 	test_sync_each_write();

@@ -6,8 +6,8 @@ This document describes each test target, what it covers, and how to run it.
 
 | Target | Source | What it covers |
 | ------ | ------ | -------------- |
-| `test_openkv` (internal) | `tests/test_openkv.c` | CRC32 vectors and table, header and record encoding, golden fixture, truncation at every offset under strict and repair tail policies, short reads from the adapter, single-bit flips, crafted invalid records, open and create, path resolution faults, injected faults on each I/O call in open, put, remove, and compaction, poisoning after failed rollback or reopen, repair followed by a failed put, out-of-memory sweeps, temporary file and parent directory sync order (from the mock call log), attribute faults, sync failures poisoning the store under both sync policies, randomized model against the mock adapter |
-| `test_openkv_api` | `tests/test_openkv_api.c` | Public API on real files: argument checks, status strings, round trip, sync-each-write, compaction and recovery on real files, I/O failure paths, UTF-8 file names, key length limits, randomized model with reopen and compaction. POSIX only: relative path after `chdir`, compaction through a symbolic link, leftover temporary file and temporary symbolic link, permission bits 0600 and 0640 under umask 022, `FD_CLOEXEC` on the store descriptor, open over an existing store does not re-initialize it, a FIFO, a directory, and `/dev/null` at the store path are refused in both open modes and left unmodified |
+| `test_openkv` (internal) | `tests/test_openkv.c` | CRC32 vectors and table, header and record encoding, golden fixture, truncation at every offset under strict and repair tail policies, short reads from the adapter, single-bit flips, crafted invalid records, open and create, path resolution faults, injected faults on each I/O call in open, put, remove, and compaction, poisoning after failed rollback or reopen, mutation calls refused inside `okv_foreach`, repair followed by a failed put, out-of-memory sweeps, temporary file and parent directory sync order (from the mock call log), attribute faults, sync failures poisoning the store under both sync policies, randomized model against the mock adapter |
+| `test_openkv_api` | `tests/test_openkv_api.c` | Public API on real files: argument checks, status strings, round trip, sync-each-write, compaction and recovery on real files, I/O failure paths, UTF-8 file names, key length limits, randomized model with reopen and compaction. POSIX only: relative path after `chdir`, compaction through a symbolic link, leftover temporary file and temporary symbolic link, new store created with mode 0600 and permission bits 0600 and 0640 kept through compaction under umask 022, `FD_CLOEXEC` on the store descriptor, open over an existing store does not re-initialize it, a FIFO, a directory, and `/dev/null` at the store path are refused in both open modes and left unmodified |
 | `test_openkv_stress` | `tests/stress_openkv.c` | Long randomized model on a real file: put, remove, get, sync, reopen, and compaction, with full-state verification |
 | `fuzz_openkv` | `fuzz/fuzz_openkv.c` | libFuzzer harness on the in-memory adapter. Recovery mode checks strict and repair against an independent parser. Operation mode checks written bytes and reopen results against a model. It injects no I/O faults |
 | `openkv_bench` | `bench/bench_openkv.c` | Benchmarks. Its CTest entry runs one pass as a smoke test |
@@ -75,7 +75,8 @@ ctest --test-dir build --output-on-failure
   the mode when ownership cannot be restored, are not tested. The usual test
   account cannot reach the case where ownership changes are refused.
 - Power loss and kernel crashes are not tested. Fault injection simulates I/O
-  errors, not crashes.
+  errors, not crashes. An interrupted creation can leave an empty file at the
+  store path; this is documented, not simulated.
 - The fuzzer runs on the in-memory adapter only. The real file path is covered
   by the API and stress suites.
 - Two stores open on one file are not tested, because openkv does not lock
