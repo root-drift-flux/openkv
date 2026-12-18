@@ -113,6 +113,14 @@ package files. See `CMakeLists.txt`.
   removed, and a symbolic link there is removed without touching its target.
 - The store path is resolved at open. A later `chdir` does not move the store.
 
+## Needs improvement
+
+- An interrupted creation can leave an empty file at the store path; later opens report `OKV_CORRUPT` until it is removed. Reinitializing short existing files was rejected to avoid overwriting unrelated data.
+- Calling `okv_close` from an `okv_foreach` callback is still not protected; mutating functions are refused, but closing during traversal remains a caller error.
+- On POSIX the store path is resolved after opening, so a local attacker who can swap a symbolic link between open and resolution can redirect later compaction.
+- Windows ACLs are not copied on compaction; the compacted file gets the ACL it inherits from its directory.
+- Windows-only adapter code and some failure paths are validated by CI or inspection, not on the development machine.
+
 ## Documentation
 
 - `docs/DESIGN.md`: file format, recovery, rollback, compaction, durability.
@@ -125,5 +133,4 @@ openkv is released into the public domain under the Unlicense. See `LICENSE`.
 
 ## Status
 
-Linux builds and tests were run locally. The Windows, macOS, MSVC, and 32-bit
-CI jobs are defined in `.github/workflows/ci.yml` but have not been run.
+All CI jobs pass: Linux GCC and Clang, macOS, Windows MSVC, and 32-bit Linux. The local gate, sanitizers, Valgrind, stress and fuzzing also pass.
