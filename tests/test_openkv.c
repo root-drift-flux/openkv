@@ -2028,6 +2028,67 @@ static uint32_t xorshift(uint32_t *state)
 	return x;
 }
 
+/* Closing from a callback must not release the store under the traversal. */
+struct close_context {
+	struct openkv *store;
+	struct okv_mock_io *io;
+	unsigned long closes_at_start;
+	int visited;
+	int closed;
+};
+
+static void close_on_first_visit(const char *key, int value, void *context)
+{
+	struct close_context *ctx = context;
+
+	(void)key;
+	(void)value;
+	ctx->visited++;
+	if (ctx->closed)
+		return;
+	okv_close(ctx->store);
+	ctx->closed = 1;
+	/*
+	 * The file belongs to the store, so it must still be open while the
+	 * traversal goes on with the store it has not released yet.
+	 */
+	CHECK(okv_mock_call_count(ctx->io, OKV_MOCK_OP_CLOSE) ==
+	      ctx->closes_at_start);
+}
+
+static void test_close_during_foreach(void)
+{
+	struct okv_mock_io io;
+	struct openkv *s;
+	struct model m;
+	struct close_context ctx;
+	unsigned long closes;
+
+	okv_mock_init(&io);
+	build_compact_store(&io, &s, &m);
+	verify_store(s, &m);
+
+	closes = okv_mock_call_count(&io, OKV_MOCK_OP_CLOSE);
+	ctx.store = s;
+	ctx.io = &io;
+	ctx.closes_at_start = closes;
+	ctx.visited = 0;
+	ctx.closed = 0;
+
+	CHECK(okv_foreach(s, close_on_first_visit, &ctx) == OKV_OK);
+	CHECK(ctx.closed);
+	/* The traversal ran to the second entry after the close request. */
+	CHECK(ctx.visited > 1);
+	/* The deferred close ran once, when the outermost traversal ended. */
+	CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_CLOSE) == closes + 1);
+
+	/* The store is gone, so the same file opens again. */
+	s = open_mock(&io, MP, 0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+	verify_store(s, &m);
+	okv_close(s);
+	okv_mock_destroy(&io);
+}
+
 static void test_random_model(uint32_t seed)
 {
 	struct okv_mock_io io;
@@ -2102,6 +2163,7 @@ int main(int argc, char **argv)
 	test_remove_rollback_poison();
 	test_sync_each_write();
 	test_sync_failure_poisons();
+	test_close_during_foreach();
 
 	test_allocation_sweeps();
 	test_compact_basic();

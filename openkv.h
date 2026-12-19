@@ -65,7 +65,8 @@ enum okv_status okv_open(const char *path, const struct okv_options *options,
 
 /*
  * Closes the store and frees all memory it owns. Passing NULL is allowed.
- * Closing does not implicitly sync; call okv_sync first when needed.
+ * Closing does not implicitly sync; call okv_sync first when needed. A close
+ * requested from an okv_foreach callback is held until that traversal returns.
  */
 void okv_close(struct openkv *store);
 
@@ -126,7 +127,8 @@ size_t okv_size(const struct openkv *store);
  * Visits every live entry in unspecified order. Keys are borrowed for the
  * duration of the callback and must not be retained. Calling okv_put,
  * okv_remove, or okv_compact from the callback returns OKV_INVALID_ARGUMENT.
- * The store must not be closed during traversal. context may be NULL.
+ * okv_close from the callback takes effect once the traversal returns, so the
+ * store stays alive for the rest of it. context may be NULL.
  */
 typedef void (*okv_visit_fn)(const char *key, int value, void *context);
 

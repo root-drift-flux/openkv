@@ -101,8 +101,8 @@ package files. See `CMakeLists.txt`.
 - An interrupted creation can leave an empty file at the store path. Later
   opens report `OKV_CORRUPT` until the file is removed.
 - Calling `okv_put`, `okv_remove`, or `okv_compact` from an `okv_foreach`
-  callback returns `OKV_INVALID_ARGUMENT`. Closing the store during traversal
-  is not allowed.
+  callback returns `OKV_INVALID_ARGUMENT`. `okv_close` from a callback is held
+  until the traversal returns.
 - macOS `fsync` does not flush the drive's write cache. Windows does not sync the
   parent directory after creating a file.
 - A store is not thread-safe.
@@ -116,7 +116,6 @@ package files. See `CMakeLists.txt`.
 ## Needs improvement
 
 - An interrupted creation can leave an empty file at the store path; later opens report `OKV_CORRUPT` until it is removed. Reinitializing short existing files was rejected to avoid overwriting unrelated data.
-- Calling `okv_close` from an `okv_foreach` callback is still not protected; mutating functions are refused, but closing during traversal remains a caller error.
 - On POSIX the store path is resolved after opening, so a local attacker who can swap a symbolic link between open and resolution can redirect later compaction.
 - Windows ACLs are not copied on compaction; the compacted file gets the ACL it inherits from its directory.
 - Windows-only adapter code and some failure paths are validated by CI or inspection, not on the development machine.

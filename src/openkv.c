@@ -72,6 +72,7 @@ struct openkv {
 	uint64_t file_size;
 	int poisoned;
 	unsigned int iterating;
+	int close_pending;
 };
 
 const char *okv_status_string(enum okv_status status)
@@ -493,6 +494,7 @@ static enum okv_status okv_open_store(const char *path,
 	store->file_size = 0;
 	store->poisoned = 0;
 	store->iterating = 0;
+	store->close_pending = 0;
 
 	status = okv_copy_path(path, &store->path);
 	if (status != OKV_OK)
@@ -568,6 +570,14 @@ void okv_close(struct openkv *store)
 {
 	if (store == NULL)
 		return;
+	if (store->iterating > 0) {
+		/*
+		 * The traversal still holds the map, so the store is released
+		 * by okv_foreach once it returns rather than under it.
+		 */
+		store->close_pending = 1;
+		return;
+	}
 	if (store->file_open) {
 		(void)store->io->close(store->io->context, &store->file);
 		store->file_open = 0;
@@ -992,5 +1002,7 @@ enum okv_status okv_foreach(const struct openkv *store, okv_visit_fn visit,
 	mutable_store->iterating++;
 	status = okv_map_status(hm_foreach(store->map, visit, context));
 	mutable_store->iterating--;
+	if (store->close_pending)
+		okv_close(mutable_store);
 	return status;
 }
