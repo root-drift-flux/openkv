@@ -962,6 +962,86 @@ static void test_compaction_through_symlink(void)
 	(void)remove(link_path);
 	remove_test_files(target);
 }
+
+/*
+ * A store whose final component is missing is created in the directory the
+ * path resolves to, so a path running through a symbolic link to a directory
+ * still lands in that directory. With creation disabled the same path is not
+ * found and nothing is created.
+ */
+static void test_create_in_resolved_directory(void)
+{
+	char dir[512];
+	char other[512];
+	char link[512];
+	char store_path[600];
+	char dir_store[600];
+	char other_store[600];
+	char key[32];
+	const char *dir_name;
+	const char *other_name;
+	struct openkv *s;
+	struct okv_options create = default_options();
+	struct okv_options strict = default_options();
+	struct stat info;
+
+	make_path(dir, sizeof(dir), "sym-dir");
+	make_path(other, sizeof(other), "sym-other");
+	make_path(link, sizeof(link), "sym-link");
+	/* A link target is read against the link's own directory. */
+	dir_name = strrchr(dir, '/');
+	dir_name = dir_name == NULL ? dir : dir_name + 1;
+	other_name = strrchr(other, '/');
+	other_name = other_name == NULL ? other : other_name + 1;
+	snprintf(store_path, sizeof(store_path), "%s/store.kv", link);
+	snprintf(dir_store, sizeof(dir_store), "%s/store.kv", dir);
+	snprintf(other_store, sizeof(other_store), "%s/store.kv", other);
+	remove_test_files(store_path);
+	remove_test_files(dir_store);
+	remove_test_files(other_store);
+	(void)remove(link);
+	(void)rmdir(other);
+	(void)rmdir(dir);
+
+	CHECK(mkdir(dir, 0700) == 0);
+	CHECK(mkdir(other, 0700) == 0);
+	CHECK(symlink(dir_name, link) == 0);
+
+	/* The leaf is missing and a component of the path is that link. */
+	create.create_if_missing = 1;
+	s = open_ok(store_path, &create);
+	for (int i = 0; i < 4; i++) {
+		snprintf(key, sizeof(key), "key-%d", i);
+		CHECK(okv_put(s, key, i) == OKV_OK);
+	}
+	CHECK(stat(dir_store, &info) == 0);
+	CHECK(lstat(link, &info) == 0 && S_ISLNK(info.st_mode));
+
+	/*
+	 * Retarget the link: later operations must keep using the directory the
+	 * path resolved to rather than whatever the link points at now.
+	 */
+	CHECK(unlink(link) == 0);
+	CHECK(symlink(other_name, link) == 0);
+	CHECK(okv_compact(s) == OKV_OK);
+	okv_close(s);
+	CHECK(stat(dir_store, &info) == 0);
+	CHECK(!file_exists(other_store));
+
+	/* Creation disabled: not found, and nothing is written anywhere. */
+	remove_test_files(dir_store);
+	s = NULL;
+	CHECK(okv_open(store_path, &strict, &s) == OKV_NOT_FOUND);
+	CHECK(s == NULL);
+	CHECK(!file_exists(dir_store));
+	CHECK(!file_exists(other_store));
+
+	(void)remove(link);
+	remove_test_files(dir_store);
+	remove_test_files(other_store);
+	(void)rmdir(other);
+	(void)rmdir(dir);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -987,6 +1067,7 @@ int main(int argc, char **argv)
 	test_model_on_real_file(UINT32_C(0x85ebca6b));
 #if !defined(_WIN32)
 	test_relative_path_after_chdir();
+	test_create_in_resolved_directory();
 	test_compaction_through_symlink();
 	test_compaction_reserved_temp_name();
 	test_store_descriptor_cloexec();

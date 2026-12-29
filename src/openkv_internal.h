@@ -64,8 +64,10 @@ struct okv_io_ops {
 	enum okv_status (*remove)(void *context, const char *path);
 	enum okv_status (*sync_parent)(void *context, const char *path);
 	/*
-	 * Returns a newly allocated absolute path for an existing file. The
-	 * caller releases it with free(). Symbolic links are followed on POSIX.
+	 * Returns a newly allocated absolute path for path, which the caller
+	 * releases with free(). It runs before open, so it also serves a final
+	 * component that does not exist yet, and reports OKV_NOT_FOUND when the
+	 * path itself cannot be resolved. Symbolic links are followed on POSIX.
 	 */
 	enum okv_status (*resolve)(void *context, const char *path,
 				   char **out_path);

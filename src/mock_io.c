@@ -488,8 +488,10 @@ static enum okv_status mock_resolve(void *context, const char *path,
 	*out_path = NULL;
 	if (mock_op_fails(io, OKV_MOCK_OP_RESOLVE, path, NULL, NULL))
 		return OKV_IO_ERROR;
-	if (mock_find(io, path) == SIZE_MAX)
-		return OKV_IO_ERROR;
+	/*
+	 * The mock has no directories, so a path is its own canonical form
+	 * whether or not the file exists yet: resolution runs first.
+	 */
 	length = strlen(path);
 	copy = malloc(length + 1);
 	if (copy == NULL)

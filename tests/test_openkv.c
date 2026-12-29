@@ -1105,7 +1105,8 @@ static void test_resolve_faults(void)
 	struct okv_options strict = {0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL};
 	struct bytes before;
 
-	/* Existing file: resolution fails, the file is kept and closed. */
+	/* Existing file: resolution fails before the open, so it is left
+	 * exactly as it was. */
 	okv_mock_init(&io);
 	s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
 	CHECK(okv_put(s, "alpha", 1) == OKV_OK);
@@ -1121,8 +1122,7 @@ static void test_resolve_faults(void)
 	free_bytes(before);
 	okv_mock_destroy(&io);
 
-	/* Created file: resolution fails, so the file just created is removed.
-	 */
+	/* Missing file: resolution fails before anything is created. */
 	okv_mock_init(&io);
 	okv_mock_fail_on(&io, OKV_MOCK_OP_RESOLVE, 1, 0, 1);
 	CHECK(okv_open_with_ops(MP, &create_opts, &s, okv_mock_ops(&io)) ==
@@ -1700,6 +1700,62 @@ static long log_first_after(const struct okv_mock_io *io, enum okv_mock_op op,
 }
 
 /*
+ * Resolution runs before the file is opened, so the handle and every later
+ * operation use one path, and a resolution failure creates nothing at all.
+ */
+static void test_resolve_before_open(void)
+{
+	struct okv_mock_io io;
+	struct openkv *s = NULL;
+	struct okv_options create = {1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL};
+	struct okv_options strict = {0, OKV_TAIL_STRICT, OKV_SYNC_MANUAL};
+	struct bytes before;
+	long resolved;
+	long opened;
+
+	/* A create resolves the path while the file does not exist yet. */
+	okv_mock_init(&io);
+	okv_mock_log_start(&io);
+	CHECK(okv_open_with_ops(MP, &create, &s, okv_mock_ops(&io)) == OKV_OK);
+	resolved = log_first_after(&io, OKV_MOCK_OP_RESOLVE, MP, NULL, -1);
+	opened = log_first_after(&io, OKV_MOCK_OP_OPEN, MP, NULL, -1);
+	CHECK(resolved >= 0);
+	CHECK(opened >= 0);
+	CHECK(resolved < opened);
+	okv_close(s);
+	okv_mock_destroy(&io);
+
+	/* Resolution fails on an existing file: nothing is opened, nothing
+	 * changes. */
+	okv_mock_init(&io);
+	s = open_mock(&io, MP, 1, OKV_TAIL_STRICT, OKV_SYNC_MANUAL);
+	okv_close(s);
+	before = snapshot(&io, MP);
+	okv_mock_reset_counts(&io);
+	okv_mock_fail_on(&io, OKV_MOCK_OP_RESOLVE, 1, 0, 1);
+	CHECK(okv_open_with_ops(MP, &strict, &s, okv_mock_ops(&io)) ==
+	      OKV_IO_ERROR);
+	CHECK(s == NULL);
+	CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_OPEN) == 0);
+	okv_mock_clear_failures(&io);
+	expect_same_bytes(&io, MP, before);
+	free_bytes(before);
+	okv_mock_destroy(&io);
+
+	/* Resolution fails on a missing file: no file is created at all. */
+	okv_mock_init(&io);
+	okv_mock_fail_on(&io, OKV_MOCK_OP_RESOLVE, 1, 0, 1);
+	CHECK(okv_open_with_ops(MP, &create, &s, okv_mock_ops(&io)) ==
+	      OKV_IO_ERROR);
+	CHECK(s == NULL);
+	CHECK(okv_mock_call_count(&io, OKV_MOCK_OP_OPEN) == 0);
+	CHECK(okv_mock_file_count(&io) == 0);
+	CHECK(!okv_mock_file_exists(&io, MP));
+	okv_mock_clear_failures(&io);
+	okv_mock_destroy(&io);
+}
+
+/*
  * The temporary file is synced after its last write and before it replaces the
  * store. Checked on the call log, so a skipped sync cannot pass silently.
  */
@@ -2164,6 +2220,7 @@ int main(int argc, char **argv)
 	test_sync_each_write();
 	test_sync_failure_poisons();
 	test_close_during_foreach();
+	test_resolve_before_open();
 
 	test_allocation_sweeps();
 	test_compact_basic();

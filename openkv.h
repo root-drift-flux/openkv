@@ -56,9 +56,11 @@ struct openkv;
  * with mode 0600 subject to the umask. An interrupted creation can leave an
  * empty file, which later opens report as corrupt. Opening the same file twice
  * does not lock it; see the note on the store type. The path is resolved to an
- * absolute path when the store is opened, following symbolic links on POSIX.
- * Later operations, including compaction, use that resolved path, so changing
- * the working directory after open does not affect the store.
+ * absolute path before the file is opened, following symbolic links on POSIX,
+ * and that resolved path is the one opened; on POSIX a symbolic link appearing
+ * at it afterwards is refused rather than followed. Later operations, including
+ * compaction, use the resolved path, so changing the working directory after
+ * open does not affect the store.
  */
 enum okv_status okv_open(const char *path, const struct okv_options *options,
 			 struct openkv **out_store);

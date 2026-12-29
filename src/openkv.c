@@ -115,25 +115,6 @@ static enum okv_status okv_map_status(enum hm_status status)
 	}
 }
 
-/*
- * Copies the path the store keeps for its whole life, so a caller may reuse or
- * free its own buffer as soon as okv_open returns.
- */
-static enum okv_status okv_copy_path(const char *path, char **out_path)
-{
-	size_t length = strlen(path);
-	char *copy;
-
-	if (length == SIZE_MAX)
-		return OKV_CAPACITY_OVERFLOW;
-	copy = OKV_MALLOC(length + 1);
-	if (copy == NULL)
-		return OKV_OUT_OF_MEMORY;
-	memcpy(copy, path, length + 1);
-	*out_path = copy;
-	return OKV_OK;
-}
-
 /* Returns the key length, or OKV_CAPACITY_OVERFLOW when it is too long. */
 static enum okv_status okv_key_length_checked(const char *key,
 					      uint32_t *out_length)
@@ -393,24 +374,26 @@ static enum okv_status okv_parse_options(const struct okv_options *options,
 }
 
 /*
- * Replaces the copied path with the resolved absolute path. Later operations,
- * including compaction, use it, so a chdir after open cannot redirect them and
- * a symbolic link is replaced only through its target.
+ * Resolves path to the one absolute path the store uses for the rest of its
+ * life. It runs before the file is opened, so the handle and every later
+ * operation, including compaction, agree on that path whatever the caller
+ * passed, and a failure here creates nothing. A path whose directory cannot be
+ * resolved is reported as missing, which open turns into OKV_NOT_FOUND only
+ * when creation is disabled.
  */
-static enum okv_status okv_resolve_store_path(struct openkv *store,
-					      const char *path)
+static enum okv_status okv_resolve_open_path(const struct okv_io_ops *io,
+					     const char *path,
+					     enum okv_open_mode mode,
+					     char **out_path)
 {
-	char *resolved = NULL;
 	enum okv_status status;
 
-	status = store->io->resolve(store->io->context, path, &resolved);
-	if (status != OKV_OK) {
-		return status == OKV_OUT_OF_MEMORY ? OKV_OUT_OF_MEMORY
-						   : OKV_IO_ERROR;
-	}
-	OKV_FREE(store->path);
-	store->path = resolved;
-	return OKV_OK;
+	status = io->resolve(io->context, path, out_path);
+	if (status == OKV_OK)
+		return OKV_OK;
+	if (status == OKV_NOT_FOUND && mode == OKV_OPEN_EXISTING)
+		return OKV_NOT_FOUND;
+	return status == OKV_OUT_OF_MEMORY ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
 }
 
 /*
@@ -464,6 +447,7 @@ static enum okv_status okv_open_store(const char *path,
 {
 	struct okv_options parsed;
 	struct openkv *store = NULL;
+	char *resolved;
 	enum okv_status status = OKV_OK;
 	enum okv_open_mode mode;
 	int created = 0;
@@ -480,14 +464,24 @@ static enum okv_status okv_open_store(const char *path,
 	mode = parsed.create_if_missing ? OKV_OPEN_OR_CREATE
 					: OKV_OPEN_EXISTING;
 
+	/*
+	 * Resolve first: the handle opened below and every later operation use
+	 * the one path resolved here, and a resolution failure creates nothing.
+	 */
+	status = okv_resolve_open_path(io, path, mode, &resolved);
+	if (status != OKV_OK)
+		return status;
+
 	/* Allocate everything before touching the file so OOM leaves no file.
 	 */
 	store = OKV_MALLOC(sizeof(*store));
-	if (store == NULL)
+	if (store == NULL) {
+		OKV_FREE(resolved);
 		return OKV_OUT_OF_MEMORY;
+	}
 	store->map = NULL;
 	store->options = parsed;
-	store->path = NULL;
+	store->path = resolved;
 	store->file.native = -1;
 	store->file_open = 0;
 	store->io = io;
@@ -496,26 +490,20 @@ static enum okv_status okv_open_store(const char *path,
 	store->iterating = 0;
 	store->close_pending = 0;
 
-	status = okv_copy_path(path, &store->path);
-	if (status != OKV_OK)
-		goto fail;
 	store->map = hm_create();
 	if (store->map == NULL) {
 		status = OKV_OUT_OF_MEMORY;
 		goto fail;
 	}
 
-	status = io->open(io->context, path, mode, &store->file, &created);
+	status = io->open(io->context, store->path, mode, &store->file,
+			  &created);
 	if (status != OKV_OK) {
 		if (status != OKV_NOT_FOUND)
 			status = OKV_IO_ERROR;
 		goto fail;
 	}
 	store->file_open = 1;
-
-	status = okv_resolve_store_path(store, path);
-	if (status != OKV_OK)
-		goto fail_created;
 
 	if (created) {
 		status = okv_create_header(store);

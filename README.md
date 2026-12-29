@@ -111,12 +111,16 @@ package files. See `CMakeLists.txt`.
   be lost. Open each file with one store at a time. Locking is not provided.
 - Compaction reserves the name `<path>.tmp`. Any existing entry there is
   removed, and a symbolic link there is removed without touching its target.
-- The store path is resolved at open. A later `chdir` does not move the store.
+- The store path is resolved before the file is opened, and the handle and
+  every later operation use that resolved path, so a later `chdir` does not
+  move the store. On POSIX the resolved path is opened without following a
+  symbolic link, so a link put there after resolution is refused instead of
+  followed.
 
 ## Needs improvement
 
 - An interrupted creation can leave an empty file at the store path; later opens report `OKV_CORRUPT` until it is removed. Reinitializing short existing files was rejected to avoid overwriting unrelated data.
-- On POSIX the store path is resolved after opening, so a local attacker who can swap a symbolic link between open and resolution can redirect later compaction.
+- On POSIX the resolved path is opened without following a symbolic link, so a link swapped in after resolution cannot redirect compaction. An attacker who can write in the resolved directory can still replace the file itself between resolution and open.
 - Windows ACLs are not copied on compaction; the compacted file gets the ACL it inherits from its directory.
 - Windows-only adapter code and some failure paths are validated by CI or inspection, not on the development machine.
 

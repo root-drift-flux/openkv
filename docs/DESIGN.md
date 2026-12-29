@@ -81,17 +81,26 @@ left behind.
 
 ### Path resolution
 
-After the file is opened, the store resolves its path to an absolute path and
-keeps that path for the rest of its life. The temporary file, the replace, the
-reopen, and the parent directory sync all use the resolved path.
+Before the file is opened, the store resolves its path to an absolute path and
+keeps that path for the rest of its life. The handle is opened on that resolved
+path, and the temporary file, the replace, the reopen, and the parent directory
+sync all use it, so the path the caller passed cannot redirect a later
+operation.
 
-- On POSIX, `realpath` resolves the path, so a symbolic link is followed. The
-  store then compacts the link's target and leaves the link in place.
+- On POSIX, `realpath` resolves the path, so a symbolic link is followed. When
+  the final component does not exist yet, the directory it would be created in
+  is resolved and the component is appended, so a store created through a
+  missing path and a later open of it agree on one path. The store then
+  compacts the link's target and leaves the link in place.
+- On POSIX the resolved path is opened with `O_NOFOLLOW`, so a symbolic link
+  placed there after resolution is refused rather than followed. What remains
+  is an attacker who can write in the resolved directory: they can replace the
+  file itself between resolution and open.
 - On Windows, `GetFullPathNameW` makes the path absolute. It does not resolve
   symbolic links or junctions, so compacting through a link on Windows
   replaces the link. This is not verified on Windows.
-- If resolution fails, open cleans up as it does for any other open failure.
-  A file that open just created is removed.
+- If resolution fails, open returns before anything is touched: no file is
+  created and an existing file is left exactly as it was.
 
 ## Writes and rollback
 

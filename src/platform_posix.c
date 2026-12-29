@@ -76,9 +76,16 @@ static enum okv_status okv_posix_open(void *context, const char *path,
 	*out_created = 0;
 
 	if (mode == OKV_OPEN_EXISTING) {
-		fd = okv_posix_retry_open(path, O_RDWR, 0);
+		/*
+		 * The path is already canonical, so a symbolic link at it now
+		 * means it was swapped in after resolution. Refuse to follow
+		 * that rather than hand back a file the store never validated.
+		 */
+		fd = okv_posix_retry_open(path, O_RDWR | O_NOFOLLOW, 0);
 		if (fd < 0) {
-			return errno == ENOENT ? OKV_NOT_FOUND : OKV_IO_ERROR;
+			return (errno == ENOENT || errno == ELOOP)
+				       ? OKV_NOT_FOUND
+				       : OKV_IO_ERROR;
 		}
 	} else if (mode == OKV_OPEN_TRUNCATE) {
 		/* unlink removes a leftover symbolic link itself, not its
@@ -95,7 +102,7 @@ static enum okv_status okv_posix_open(void *context, const char *path,
 		if (fd >= 0) {
 			created = 1;
 		} else if (errno == EEXIST) {
-			fd = okv_posix_retry_open(path, O_RDWR, 0);
+			fd = okv_posix_retry_open(path, O_RDWR | O_NOFOLLOW, 0);
 			if (fd < 0)
 				return OKV_IO_ERROR;
 		} else {
@@ -334,20 +341,85 @@ okv_posix_set_attributes(void *context, struct okv_file *file,
 	return fchmod(fd, mode) == 0 ? OKV_OK : OKV_IO_ERROR;
 }
 
+/*
+ * Resolves path to an absolute path. A final component that does not exist yet
+ * is appended to its resolved directory instead, so a store created through
+ * this path and a later open of it agree on one path. A directory that cannot
+ * be resolved is reported as missing.
+ */
 static enum okv_status okv_posix_resolve(void *context, const char *path,
 					 char **out_path)
 {
 	char *resolved;
+	char *parent_path;
+	char *parent;
+	char *joined;
+	char *prefix = NULL;
+	const char *leaf;
+	size_t parent_len;
+	size_t leaf_len;
+	size_t used;
+	int failure;
 
 	(void)context;
 	if (path == NULL || out_path == NULL)
 		return OKV_INVALID_ARGUMENT;
 	*out_path = NULL;
+
 	resolved = realpath(path, NULL);
-	if (resolved == NULL) {
-		return errno == ENOMEM ? OKV_OUT_OF_MEMORY : OKV_IO_ERROR;
+	if (resolved != NULL) {
+		*out_path = resolved;
+		return OKV_OK;
 	}
-	*out_path = resolved;
+	failure = errno;
+	if (failure == ENOMEM)
+		return OKV_OUT_OF_MEMORY;
+	if (failure != ENOENT)
+		return OKV_IO_ERROR;
+
+	leaf = strrchr(path, '/');
+	if (leaf == NULL) {
+		parent_path = ".";
+		leaf = path;
+	} else if (leaf == path) {
+		parent_path = "/";
+		leaf = path + 1;
+	} else {
+		parent_len = (size_t)(leaf - path);
+		prefix = malloc(parent_len + 1);
+		if (prefix == NULL)
+			return OKV_OUT_OF_MEMORY;
+		memcpy(prefix, path, parent_len);
+		prefix[parent_len] = '\0';
+		parent_path = prefix;
+		leaf = path + parent_len + 1;
+	}
+
+	parent = realpath(parent_path, NULL);
+	failure = errno;
+	free(prefix);
+	if (parent == NULL) {
+		if (failure == ENOMEM)
+			return OKV_OUT_OF_MEMORY;
+		if (failure == ENOENT)
+			return OKV_NOT_FOUND;
+		return OKV_IO_ERROR;
+	}
+
+	leaf_len = strlen(leaf);
+	parent_len = strlen(parent);
+	joined = malloc(parent_len + leaf_len + 2);
+	if (joined == NULL) {
+		free(parent);
+		return OKV_OUT_OF_MEMORY;
+	}
+	memcpy(joined, parent, parent_len);
+	used = parent_len;
+	if (joined[used - 1] != '/')
+		joined[used++] = '/';
+	memcpy(joined + used, leaf, leaf_len + 1);
+	free(parent);
+	*out_path = joined;
 	return OKV_OK;
 }
 
