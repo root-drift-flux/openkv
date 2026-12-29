@@ -136,4 +136,4 @@ openkv is released into the public domain under the Unlicense. See `LICENSE`.
 
 ## Status
 
-All CI jobs pass: Linux GCC and Clang, macOS, Windows MSVC, and 32-bit Linux. The local gate, sanitizers, Valgrind, stress and fuzzing also pass.
+All CI jobs pass: Linux GCC and Clang, macOS, Windows MSVC, and 32-bit Linux. The local gate, sanitizers, Valgrind, and stress also pass. Fuzzing is a bounded 60-second CI job; a long overnight campaign has not been recorded.
