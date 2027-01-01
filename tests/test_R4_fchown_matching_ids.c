@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -18,8 +17,11 @@ static int fchown_failed_calls;
 
 int fchown(int fd, uid_t owner, gid_t group)
 {
+	(void)fd;
+	(void)owner;
+	(void)group;
 	if (!fchown_armed)
-		return (int)syscall(SYS_fchown, fd, owner, group);
+		return 0; /* the IDs already match here */
 	fchown_failed_calls++;
 	errno = EPERM;
 	return -1;
