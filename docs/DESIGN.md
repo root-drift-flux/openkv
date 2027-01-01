@@ -165,7 +165,7 @@ Compaction must not change who can read or write the store.
   remains usable. Reducing the mode to the bits that owner, group, and other
   share is not safe: a 0660 store compacted by another member of its group
   would become mode 0000 under the owner of the temporary file, so the reopen
-  fails, the store is poisoned, and nobody can open it again without a chmod.
+  fails, the store is poisoned, and only root can open it until someone runs chmod.
   Failing before replacement avoids that lockout and keeps the original file
   and store usable.
 - If applying the attributes fails, compaction fails, the temporary file is
