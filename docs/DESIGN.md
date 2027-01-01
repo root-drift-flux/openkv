@@ -158,11 +158,10 @@ Compaction must not change who can read or write the store.
   store's rwx bits (`fchmod`). Both happen before any byte is written, so the
   file is never more permissive than the store while it is being written.
 - Setuid, setgid, and sticky bits are not copied.
-- If the owner or group cannot be restored (a user who is not root changing to
-  an owner or group they do not belong to), the mode is reduced to the bits that
-  owner, group, and other all share. No user gains access that the original did
-  not grant, but the owner may lose some access. This path is not covered by
-  the tests here, because the test account cannot create that situation.
+- If the store's owner or group cannot be preserved (a user who is not root
+  changing to an owner or group they do not belong to), compaction fails before
+  replacement; the temporary file is removed, and the original file, its
+  permissions, and its contents are unchanged and the store remains usable.
 - If applying the attributes fails, compaction fails, the temporary file is
   removed, and the original is kept.
 - On Windows, ACLs are not copied. The attribute read reports zero and the apply

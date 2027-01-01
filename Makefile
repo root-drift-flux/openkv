@@ -110,6 +110,7 @@ $(CONSUMER_CPP): tests/package/main.cpp $(LIB) $(HASH_OBJ) | $(BUILD)
 test: $(TEST_BINS)
 	./$(TEST_BIN) tests/fixtures/golden.kv
 	./$(API_BIN) $(BUILD)
+	sh tests/run_tests.sh
 
 stress: $(STRESS_BIN)
 	./$(STRESS_BIN) $(STRESS_ARGS) $(BUILD)

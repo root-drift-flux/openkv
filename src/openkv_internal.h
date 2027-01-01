@@ -77,8 +77,8 @@ struct okv_io_ops {
 		struct okv_attributes *out_attributes);
 	/*
 	 * Applies attributes to an open file. Owner and group are restored
-	 * where the platform allows it. If they cannot be, no access is granted
-	 * that the original file did not already grant.
+	 * where the platform allows it. Returns an error if the owner or group
+	 * cannot be kept.
 	 */
 	enum okv_status (*set_attributes)(
 		void *context, struct okv_file *file,

@@ -120,6 +120,33 @@ if(OPENKV_BUILD_TESTS)
     target_link_libraries(test_openkv_api PRIVATE openkv openhash::openhash)
     okv_enable_warnings(test_openkv_api)
     add_test(NAME openkv_api COMMAND test_openkv_api)
+
+    if(NOT WIN32)
+        foreach(okv_test IN ITEMS
+            test_R1_owner_group_compact
+            test_R2_compact_preserve
+            test_R4_fchown_matching_ids
+        )
+            add_executable(${okv_test}
+                tests/${okv_test}.c
+                tests/okv_test_helper.c
+                src/openkv.c
+                src/format.c
+                src/mock_io.c
+                "${OPENKV_PLATFORM_SOURCE}"
+                "${OPENKV_OPENHASH_HASHMAP_SOURCE}"
+            )
+            target_compile_features(${okv_test} PRIVATE c_std_11)
+            target_compile_definitions(${okv_test} PRIVATE OPENKV_TESTING OPENHASH_TESTING)
+            target_include_directories(${okv_test} PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+                ${OPENKV_OPENHASH_SOURCE_DIR}
+            )
+            okv_enable_warnings(${okv_test})
+            add_test(NAME ${okv_test} COMMAND ${okv_test})
+        endforeach()
+    endif()
 endif()
 
 if(OPENKV_BUILD_STRESS)

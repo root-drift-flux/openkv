@@ -98,6 +98,9 @@ package files. See `CMakeLists.txt`.
   full behavior, including failure cases, is in `docs/DESIGN.md`.
 - On POSIX a new store is created with mode 0600, subject to the umask; an
   existing store keeps its permissions through compaction.
+- On POSIX, compaction fails if the store's owner or group cannot be preserved;
+  the original file, its permissions and contents stay unchanged and the store
+  remains usable.
 - An interrupted creation can leave an empty file at the store path. Later
   opens report `OKV_CORRUPT` until the file is removed.
 - Calling `okv_put`, `okv_remove`, or `okv_compact` from an `okv_foreach`

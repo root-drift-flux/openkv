@@ -71,9 +71,9 @@ ctest --test-dir build --output-on-failure
 - The sync failure tests inject failures through the mock adapter. They do not
   cause a real `fsync` or `FlushFileBuffers` failure, so the kernel's behavior
   after a failed sync is not exercised.
-- Copying the owner and group during compaction, and the fallback that reduces
-  the mode when ownership cannot be restored, are not tested. The usual test
-  account cannot reach the case where ownership changes are refused.
+- Compaction failing when the owner or group cannot be preserved is tested by
+  interposing `fchown`; a real permission boundary is not exercised. The usual
+  test account cannot reach the case where ownership changes are refused.
 - Power loss and kernel crashes are not tested. Fault injection simulates I/O
   errors, not crashes. An interrupted creation can leave an empty file at the
   store path; this is documented, not simulated.

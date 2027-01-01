@@ -313,7 +313,6 @@ static enum okv_status
 okv_posix_set_attributes(void *context, struct okv_file *file,
 			 const struct okv_attributes *attributes)
 {
-	struct stat info;
 	mode_t mode;
 	int fd;
 
@@ -323,20 +322,17 @@ okv_posix_set_attributes(void *context, struct okv_file *file,
 		return OKV_INVALID_ARGUMENT;
 	}
 	fd = (int)file->native;
-	if (fstat(fd, &info) != 0)
-		return OKV_IO_ERROR;
 	mode = (mode_t)attributes->mode;
-	if (fchown(fd, (uid_t)attributes->uid, (gid_t)attributes->gid) != 0 &&
-	    (info.st_uid != attributes->uid ||
-	     info.st_gid != attributes->gid)) {
-		/*
-		 * The owner or group cannot be restored, so the file is now in
-		 * a class the original did not have. Keep only the bits that
-		 * all three classes share, so no user gains access the original
-		 * did not grant.
-		 */
-		mode_t shared = (mode >> 6) & (mode >> 3) & mode & 07u;
-		mode = (mode_t)((shared << 6) | (shared << 3) | shared);
+	if (fchown(fd, (uid_t)attributes->uid, (gid_t)attributes->gid) != 0) {
+		struct stat info;
+		int result;
+
+		do {
+			result = fstat(fd, &info);
+		} while (result != 0 && errno == EINTR);
+		if (result != 0 || info.st_uid != (uid_t)attributes->uid ||
+		    info.st_gid != (gid_t)attributes->gid)
+			return OKV_IO_ERROR;
 	}
 	return fchmod(fd, mode) == 0 ? OKV_OK : OKV_IO_ERROR;
 }
