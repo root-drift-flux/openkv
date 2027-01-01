@@ -159,9 +159,15 @@ Compaction must not change who can read or write the store.
   file is never more permissive than the store while it is being written.
 - Setuid, setgid, and sticky bits are not copied.
 - If the store's owner or group cannot be preserved (a user who is not root
-  changing to an owner or group they do not belong to), compaction fails before
-  replacement; the temporary file is removed, and the original file, its
-  permissions, and its contents are unchanged and the store remains usable.
+  changing to an owner or group they do not belong to), compaction fails with
+  `OKV_IO_ERROR` before replacement; the temporary file is removed, and the
+  original file, its permissions, and its contents are unchanged and the store
+  remains usable. Reducing the mode to the bits that owner, group, and other
+  share is not safe: a 0660 store compacted by another member of its group
+  would become mode 0000 under the owner of the temporary file, so the reopen
+  fails, the store is poisoned, and nobody can open it again without a chmod.
+  Failing before replacement avoids that lockout and keeps the original file
+  and store usable.
 - If applying the attributes fails, compaction fails, the temporary file is
   removed, and the original is kept.
 - On Windows, ACLs are not copied. The attribute read reports zero and the apply

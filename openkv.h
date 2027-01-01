@@ -112,10 +112,11 @@ enum okv_status okv_sync(struct openkv *store);
  * intact and the temporary file is removed when possible.
  *
  * The compacted file keeps the store's permission bits. On POSIX, compaction
- * fails if the store's owner or group cannot be preserved; the original file,
- * including its permissions, owner, group, and contents, is left unchanged and
- * the store remains usable. On Windows the file gets the ACL it inherits from
- * its directory instead.
+ * fails with OKV_IO_ERROR if the store's owner or group cannot be preserved;
+ * the original file, including its permissions, owner, group, and contents, is
+ * left unchanged and the store remains usable. On Windows the file gets the
+ * ACL it inherits from its directory instead. See docs/DESIGN.md for why
+ * compaction fails instead of reducing permissions.
  *
  * The temporary file is <path>.tmp, and the store reserves that name. Any entry
  * already at that name, including a symbolic link, is deleted before the new
